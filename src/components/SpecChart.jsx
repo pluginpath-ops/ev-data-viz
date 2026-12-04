@@ -56,11 +56,14 @@ export default function SpecChart({
     const canFilter = canAll && Boolean(onFiltersChange) && !presentationMode;
     const scope = canAll && specScopeOf(chartConfig, mode) === 'all' ? 'all' : 'selection';
     const { ctx: filterCtx, filtered } = useFilteredVehicles(allVehicles, filters ?? EMPTY_VEHICLE_FILTERS, performanceCounts);
-    const plotted = useMemo(() => {
-        if (scope !== 'all') return vehicles;
+    // Not keyed on `vehicles`, which App hands over as a new array each render:
+    // with All, a change of axis would rebuild every row and color for nothing.
+    const everyShown = useMemo(() => {
+        if (!fleet) return [];
         const shown = new Set(filtered.map(v => v.id));
         return fleet.filter(v => shown.has(v.id));
-    }, [scope, vehicles, fleet, filtered]);
+    }, [fleet, filtered]);
+    const plotted = scope === 'all' ? everyShown : vehicles;
 
     // The columns the table is showing, read as it opens: the picker lists
     // these first. The table cannot change while this is on screen.
