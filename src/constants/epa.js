@@ -195,6 +195,12 @@ export const EPA_DEFAULTS = {
     // do not also explain. Sources and the gaps: explainers/facts.json,
     // `dc-fast-round-trip-pairs`.
     DC_FAST_LOSS: 0.09,
+    // A maker that quotes only 20→80% is read as a 10→80% time by this
+    // factor. 10→20% is usually a pack's fastest stretch, so it is less than
+    // the even-rate 70/60 (1.167). Median of our own tested sessions that
+    // cover 10→80%: 1.111, quartiles 1.09–1.14, range 1.07–1.17, 84 sessions
+    // of 54 vehicles (2026-12-03). Refresh it as the data grows.
+    CHARGE_10_80_PER_20_80: 1.11,
     // Condition correction (#188). The aero/rolling split is what lets a
     // measurement be re-priced for speed and air density without per-vehicle
     // road-load coefficients — see utils/conditionCorrection.js. These moved
@@ -430,6 +436,7 @@ export const FIXED_DRAW_W        = resolve('FIXED_DRAW_W',        EPA_DEFAULTS.F
 export const PHANTOM_DRAIN_PCT_DAY = resolve('PHANTOM_DRAIN_PCT_DAY', EPA_DEFAULTS.PHANTOM_DRAIN_PCT_DAY);
 export const BATTERY_WARMING_KWH = resolve('BATTERY_WARMING_KWH', EPA_DEFAULTS.BATTERY_WARMING_KWH);
 export const DC_FAST_LOSS        = resolve('DC_FAST_LOSS',        EPA_DEFAULTS.DC_FAST_LOSS);
+export const CHARGE_10_80_PER_20_80 = resolve('CHARGE_10_80_PER_20_80', EPA_DEFAULTS.CHARGE_10_80_PER_20_80);
 export const AERO_FRACTION        = resolve('AERO_FRACTION',        EPA_DEFAULTS.AERO_FRACTION);
 export const TOWING_AERO_FRACTION = resolve('TOWING_AERO_FRACTION', EPA_DEFAULTS.TOWING_AERO_FRACTION);
 export const REFERENCE_SPEED_MPH  = resolve('REFERENCE_SPEED_MPH',  EPA_DEFAULTS.REFERENCE_SPEED_MPH);

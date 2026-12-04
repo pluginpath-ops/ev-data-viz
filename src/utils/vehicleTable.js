@@ -55,7 +55,7 @@ import { testedRangeSummary, testedEfficiency, whenNewRange } from './testedRang
 import {
     rangeTestReference, chargeTimeTestReference, chargeBestTestReference, performanceTestReference,
 } from './testDetails';
-import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, MPG_E_CONVERSION } from '../constants/epa';
+import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, MPG_E_CONVERSION, CHARGE_10_80_PER_20_80 } from '../constants/epa';
 import { normalizeCorrectionTarget, DEFAULT_CORRECTION_TARGET, DEFAULT_READER_MODE } from './correctionSettings';
 import { compositeRange, compositeLeftOutNote } from './compositeRange';
 import { correctionFactor, runConditions } from './conditionCorrection';
@@ -253,7 +253,7 @@ const WINDOW_TIME_COLUMN = {
     key: 'tested.charge_window_min', label: 'Charge time', unit: 'min', better: 'lower', digits: 0,
     group: 'Tested charging', numeric: true, bar: true, assumption: ['window'],
     labelFor: ({ windowFrom, windowTo }) => `Charge ${windowFrom}→${windowTo}%`,
-    hint: 'Minutes over the charge window set under Assumptions, from the vehicle’s default charging session (else its newest) that covers it, with the session’s temperature beneath. Where none does, the spec’s 10→80% time, marked “spec” — which answers only 10→80%. Sessions held back by the charger are left out.',
+    hint: 'Minutes over the charge window set under Assumptions, from the vehicle’s default charging session (else its newest) that covers it, with the session’s temperature beneath. Where none does, the spec’s 10→80% time, marked “spec” — which answers only 10→80%. A maker that gives only 20→80% is read as 10→80% by our tested sessions’ median ratio (about 1.11), marked “spec, from 20→80%”. Sessions held back by the charger are left out.',
 };
 
 /**
@@ -549,6 +549,21 @@ const CALCULATED_COLUMNS = [
       traceStep: ([composite, hwy]) => ({ formula: 'pct = R_comp / R_hwy × 100', values: { R_comp: val(composite, 'mi'), R_hwy: val(hwy, 'mi', 'data') },
           note: 'R_comp is the composite range above, corrected to your target' }),
       hint: 'Composite range ÷ EPA hwy range: the vehicle’s steady-state tests, corrected to the conditions under Assumptions, against its label’s highway figure. EPA’s highway figure is not a 70 mph figure — its cycle averages about 48 mph before the label adjustment — so 100% is a reference point, not a pass mark.' },
+    // The reported range test where there is one, else EPA's highway figure:
+    // both highway figures, so a vehicle with no test still has a place on a
+    // range axis. A fallback is `stated` — the spec chart draws it as a ring.
+    { key: 'calc.highwayRange', label: 'Highway range', unitGroup: 'distance', better: 'higher', digits: 0, scale: 'range',
+      assumption: ['conditions'],
+      inputs: ['tested.range_mi', 'figures.epaHwyMi'],
+      calc: ([tested, hwy]) => tested ?? hwy,
+      // Tested: the test's own note (speed, temperature, correction) and link.
+      notesFrom: ([tested]) => (tested != null ? 'tested.range_mi' : null),
+      note: ([, hwy]) => (hwy != null ? 'EPA hwy' : null),
+      stated: ([tested, hwy]) => tested == null && hwy != null,
+      traceStep: ([tested, hwy]) => (tested != null
+          ? { formula: 'R = R_tested', values: { R_tested: val(tested, 'mi') }, note: 'R_tested is the tested range above, corrected to your target' }
+          : { formula: 'R = R_hwy', values: { R_hwy: val(hwy, 'mi', 'data') }, note: 'No range test: EPA’s highway figure' }),
+      hint: 'The tested range, else EPA’s highway range where the vehicle has no range test, marked “EPA hwy”. Both are highway figures, but not the same one: the test is at a steady speed (70 mph unless noted) and corrected to your conditions; EPA’s highway cycle averages about 48 mph before its label adjustment.' },
     { key: 'calc.pricePerMile', label: 'Price ÷ range', unit: '$/mi', metric: ['$/km', 1 / MI_TO_KM],
       better: 'lower', digits: 0,
       inputs: ['pricing.base_price_usd', 'figures.epaRangeMi'],
@@ -809,6 +824,9 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         // The test behind a figure, where one stands behind it (testDetails.js):
         // its note links to it, and hovering the cell restates it.
         const tests = {};
+        // A figure in a tested column that came from a stated one instead (the
+        // spec's charge time, EPA's highway range): `{ [key]: true }`.
+        const stated = {};
 
         for (const col of SPEC_COLUMNS) {
             const [category, field] = col.spec;
@@ -921,6 +939,7 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const charge = chargeWindowTime(vehicle, specs, calcContext, units);
         values[WINDOW_TIME_COLUMN.key] = charge.minutes;
         notes[WINDOW_TIME_COLUMN.key] = charge.note;
+        if (charge.stated) stated[WINDOW_TIME_COLUMN.key] = true;
         const chargeTest = charge.tested
             ? chargeTimeTestReference(vehicle, charge.tested, { from: calcContext.windowFrom, to: calcContext.windowTo }, units)
             : null;
@@ -961,7 +980,7 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const extra = {
             chargeSummary: charge.summary,
             addSummary: addTested.run?.charge_summary ?? null,
-            specMin: num(specs?.charging?.charge_time_10_to_80_pct_min),
+            specMin: specChargeTime(specs)?.minutes ?? null,
             chargerEff: num(vehicle.chargerEfficiency?.value),
         };
         for (const col of CALCULATED_COLUMNS) {
@@ -977,10 +996,12 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
             const isAdd = col.key === 'calc.timeToAdd';
             const usedSummary = isAdd ? extra.addSummary : charge.summary;
             const fromTest = col.charging && usedSummary && values[col.key] != null;
+            if (col.stated?.(inputs)) stated[col.key] = true;
             // A ratio over one tested figure says what that figure says beneath it.
-            if (col.notesFrom) {
-                notes[col.key] = values[col.key] != null ? notes[col.notesFrom] ?? null : null;
-                tests[col.key] = values[col.key] != null ? tests[col.notesFrom] ?? null : null;
+            const notesFrom = typeof col.notesFrom === 'function' ? col.notesFrom(inputs) : col.notesFrom;
+            if (notesFrom) {
+                notes[col.key] = values[col.key] != null ? notes[notesFrom] ?? null : null;
+                tests[col.key] = values[col.key] != null ? tests[notesFrom] ?? null : null;
                 continue;
             }
             notes[col.key] = col.note?.(inputs, calcContext, extra) ?? (fromTest ? 'tested' : null);
@@ -997,7 +1018,7 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         // results are worked out, not entered, and nobody flags them.
         const flagged = new Set((vehicle.flagged_specs ?? []).filter(k => BY_KEY.get(k)?.spec));
 
-        return { id: vehicle.id, index, vehicle, values, notes, links, tests, flagged, whenNew };
+        return { id: vehicle.id, index, vehicle, values, notes, links, tests, stated, flagged, whenNew };
 }
 
 /**
@@ -1025,11 +1046,24 @@ function chargeWindowTime(vehicle, specs, { windowFrom, windowTo, isSpecWindow }
             preconditionedNote(tested.run.preconditioned)];
         return { minutes: tested.minutes, note: parts.filter(Boolean).join(' · ') || 'tested', summary: tested.run.charge_summary, tested };
     }
-    const spec = num(specs?.charging?.charge_time_10_to_80_pct_min);
-    if (spec > 0 && isSpecWindow) return { minutes: spec, note: 'spec', summary: null };
+    const spec = specChargeTime(specs);
+    if (spec && isSpecWindow) {
+        return { minutes: spec.minutes, note: spec.from20 ? 'spec, from 20→80%' : 'spec', summary: null, stated: true };
+    }
     const why = tested.limitedOut ? 'tests charger-limited'
-        : spec > 0 ? `spec gives ${SPEC_WINDOW.from}→${SPEC_WINDOW.to}% only` : null;
+        : spec ? `spec gives ${SPEC_WINDOW.from}→${SPEC_WINDOW.to}% only` : null;
     return { minutes: null, note: why, summary: null };
+}
+
+/**
+ * The maker's 10→80% time: as stated, else a stated 20→80% read as 10→80% by
+ * the fleet's own ratio (CHARGE_10_80_PER_20_80). Null when it gives neither.
+ */
+function specChargeTime(specs) {
+    const ten = num(specs?.charging?.charge_time_10_to_80_pct_min);
+    if (ten > 0) return { minutes: ten, from20: false };
+    const twenty = num(specs?.charging?.charge_time_20_to_80_pct_min);
+    return twenty > 0 ? { minutes: twenty * CHARGE_10_80_PER_20_80, from20: true } : null;
 }
 
 const temperatureText = (f, units) => (units === 'metric' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${Math.round(f)}°F`);

@@ -186,6 +186,9 @@ export const SPEC_CATEGORIES = [
             { key: 'max_dc_kw',                   label: 'Max DC Charge Rate (kW)',        type: 'number', unit: 'kW', better: 'higher', tableLabel: 'Max DC charge' },
             { key: 'max_ac_kw',                   label: 'Max AC Charge Rate (kW)',        type: 'number', unit: 'kW', better: 'higher', tableLabel: 'Max AC charge' },
             { key: 'charge_time_10_to_80_pct_min',label: 'Charge Time 10→80% (min)',       type: 'number', unit: 'min', better: 'lower', tableLabel: 'Charge 10→80%' },
+            // For a maker that quotes only 20→80%: read as a 10→80% time by
+            // CHARGE_10_80_PER_20_80 where 10→80% is blank (vehicleTable.js).
+            { key: 'charge_time_20_to_80_pct_min',label: 'Charge Time 20→80% (min)',       type: 'number', unit: 'min', better: 'lower', tableLabel: 'Charge 20→80%' },
             { key: 'charge_port',                 label: 'Charge Port',                   type: 'enum',
               options: ['NACS', 'CCS1', 'CHAdeMO', 'Type 2'] },
             { key: 'v2l',                         label: 'Vehicle-to-Load (V2L)',          type: 'boolean', tableLabel: 'V2L' },

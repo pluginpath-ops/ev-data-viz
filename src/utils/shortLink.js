@@ -81,6 +81,8 @@ const NAMES_V1 = [
     'pc_sd', 'pc_bm', 'pc_or', 'pc_mt', 'pc_bk',
     'pv_pub', 'pv_grp', 'pv_runs', 'pv_col', 'pv_g',
     'wp_ch', 'wp_pick', 'wp_cmp', 'wp_lvl', 'epa_x',
+    // The spec chart's scatter medians (in the settings key).
+    'scm',
 ];
 
 // Values that recur: tabs, modes, axes, chart types, units, presets, and the
@@ -156,6 +158,11 @@ const WORDS_V1 = [
     // The palettes (`pal`), and the Performance and Weekly Plan views' choices.
     'colorful', 'okabe-ito', 'evbench', 'vehicle', 'mono-blue', 'mono-green', 'mono-orange', 'mono-ice', 'legacy',
     'best', 'worst', 'source', 'session', 'published', 'g', 'balance', 'day', 'line', 'season', 'level',
+    // The maker's 20→80% charge time and the Highway range column.
+    'charging.charge_time_20_to_80_pct_min', 'calc.highwayRange',
+    // The scatter plotting the selection rather than All (`ss=sel`), and
+    // Charge vs Range's mode.
+    'sel', 'chargevrange',
 ];
 
 /**

@@ -336,6 +336,10 @@
  * show, and it is transient and pointer-transparent, so nothing it covers is
  * something you were about to click. */
 :root {
+    /* Above a positioned sibling in the same flow, and nothing more: the chart
+       sidebar over the plot column, so a menu opened in it is not drawn under
+       the chart. */
+    --z-raised:    1;
     --z-header:   30;
     --z-popover:  40;
     --z-modal:    50;
@@ -3029,6 +3033,11 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
        a long run list cannot push its own controls off the screen. */
     position: sticky;
     top: 12px;
+    /* Sticky makes the sidebar a layer of its own, and every popover in it
+       (fixed or not) lives in that layer. The plot column comes later and is
+       positioned too, so at the same level it painted over the sidebar —
+       filter menus opened under the chart. Raised one step above it. */
+    z-index: var(--z-raised);
     max-height: calc(100vh - 24px);
     overflow-y: auto;
     overflow-x: hidden;

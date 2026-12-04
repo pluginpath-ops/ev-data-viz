@@ -165,6 +165,8 @@ const SETTINGS = [
     ['sz_g',    ['specsize'],    'chart',    'sizeGrid',                   bool,  true],
     ['sz_o',    ['specsize'],    'chart',    'sizeOpacity',                num,   DEFAULT_SIZE_PHOTO_OPACITY],
     ['sz_p',    ['specsize'],    'chart',    'sizePicked',                 id,    null, PLOTTED],
+    // The scatters (Specifications and Charge vs Range): a dashed line at each axis's median.
+    ['scm',     ['specscatter', 'chargevrange'], 'chart', 'scatterMedians', bool, true],
     // Road Trip and Trip Optimizer. The destination SoC sits beside rt_ss and
     // rt_ms but is behind an ⓘ, and a readable rt_ds would lengthen every
     // short link (its frozen defaults predate it).

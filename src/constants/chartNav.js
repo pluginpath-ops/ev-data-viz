@@ -72,6 +72,10 @@ export const CHART_CATEGORIES = [
             // where nobody found them, and searched together rather than one
             // at a time. Road Trip's own view, drawn as its optimizer variant.
             { key: 'optimizer', label: 'Trip Optimizer' },
+            // Every vehicle the filters leave, placed by how long a stop takes
+            // against how far a pack goes: the spec chart's scatter, its
+            // picker cut to range and charging fields (specChart.js).
+            { key: 'chargevrange', label: 'Charge vs Range' },
         ],
     },
     {

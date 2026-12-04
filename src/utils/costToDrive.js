@@ -268,7 +268,7 @@ function curveMinutes(summary, from, to) {
 
 /**
  * True when a profile's fast-charging minutes rest on FALLBACK_DC_KW alone: no
- * test, no 10→80% time and no max DC kW. 'maxDc' does not count: a maker's
+ * test, no stated charge time and no max DC kW. 'maxDc' does not count: a maker's
  * peak is data, and only the taper's shape is the model's.
  */
 export const fastIsAssumed = (profile) => profile?.fast?.basis === 'assumed';
@@ -277,21 +277,25 @@ export const fastIsAssumed = (profile) => profile?.fast?.basis === 'assumed';
  * How long a fast charge takes for this vehicle, from where, and a function for
  * any window. The car's own curve (the same pick as every chart's default,
  * `chargeTimeSession`) where it reaches; outside it, the taper calibrated to
- * that curve, else to the spec's 10→80% time, else at `max_dc_kw`, else at
+ * that curve, else to the spec's 10→80% (or 20→80%) time, else at `max_dc_kw`, else at
  * FALLBACK_DC_KW.
  */
 function fastChargeOf(vehicle, specs, usableKwh, trace = null) {
     const maxDcKw = finite(specs?.charging?.max_dc_kw) ? Number(specs.charging.max_dc_kw) : null;
     const tested = chargeTimeSession(vehicle?.runs ?? [], { from: 20, to: 70, maxDcKw });
     const ref = (peak) => taperMinutes(usableKwh, peak, 20, 70);
+    // The maker's stated window: 10→80%, else 20→80% — the taper takes either
+    // as it stands, so a 20→80% time needs no conversion here.
+    const specWindow = finite(specs?.charging?.charge_time_10_to_80_pct_min) ? [10, 80, Number(specs.charging.charge_time_10_to_80_pct_min)]
+        : finite(specs?.charging?.charge_time_20_to_80_pct_min) ? [20, 80, Number(specs.charging.charge_time_20_to_80_pct_min)] : null;
     let basis, peak, summary = null;
     if (tested.run) {
         basis = 'tested';
         summary = tested.run.charge_summary;
         peak = ref(1) / tested.minutes;
-    } else if (finite(specs?.charging?.charge_time_10_to_80_pct_min)) {
+    } else if (specWindow) {
         basis = 'spec';
-        peak = taperMinutes(usableKwh, 1, 10, 80) / Number(specs.charging.charge_time_10_to_80_pct_min);
+        peak = taperMinutes(usableKwh, 1, specWindow[0], specWindow[1]) / specWindow[2];
     } else if (maxDcKw) {
         basis = 'maxDc';
         peak = maxDcKw;
@@ -302,12 +306,12 @@ function fastChargeOf(vehicle, specs, usableKwh, trace = null) {
     if (trace) {
         const basisNote = {
             tested: `the car's own curve where it reaches (${tested.run?.name ?? 'its default charging test'}); outside it, the taper scaled to match its 20→70% time of ${tested.minutes?.toFixed(1)} min`,
-            spec: 'the stand-in taper, scaled to the spec\'s 10→80% time',
+            spec: `the stand-in taper, scaled to the spec's ${specWindow?.[0]}→80% time`,
             maxDc: 'the stand-in taper at the spec\'s max DC kW',
-            assumed: 'no test, no 10→80% time and no max DC: an assumed peak',
+            assumed: 'no test, no stated charge time and no max DC: an assumed peak',
         }[basis];
         const [from, to, tMin] = basis === 'tested' ? [20, 70, tested.minutes]
-            : basis === 'spec' ? [10, 80, Number(specs.charging.charge_time_10_to_80_pct_min)] : [];
+            : basis === 'spec' ? specWindow : [];
         trace.step('Peak of the stand-in taper', {
             formula: tMin ? 'P_peak = t_1kW / t_ref' : 'P_peak = P_dc',
             values: tMin

@@ -70,7 +70,7 @@ export function groupColumns(columns = []) {
  * A vehicle with no value is NOT drawn and is counted in `missing`: an em dash
  * at full height would read as a measurement.
  *
- * @returns {{ kind, points: Array<{row, value, text, note}>, missing: number, total: number }}
+ * @returns {{ kind, points: Array<{row, value, text, note, stated}>, missing: number, total: number }}
  */
 export function plotValues(rows = [], col, units = 'imperial') {
     const kind = col?.numeric ? 'numeric' : 'text';
@@ -80,16 +80,76 @@ export function plotValues(rows = [], col, units = 'imperial') {
         if (isBlank(raw)) continue;
         const text = formatVehicleCell(row, col, units);
         const note = row.notes?.[col.key] ?? null;
+        // A tested column's figure that came from a stated one (vehicleTable.js `stated`).
+        const stated = Boolean(row.stated?.[col.key]);
         if (kind === 'numeric') {
             const value = displayNumber(col, raw, units);
             if (!Number.isFinite(value)) continue;
-            points.push({ row, value, text, note });
+            points.push({ row, value, text, note, stated });
         } else {
-            points.push({ row, value: null, text, note });
+            points.push({ row, value: null, text, note, stated });
         }
     }
     return { kind, points, missing: rows.length - points.length, total: rows.length };
 }
+
+/** The middle value (the mean of the middle two for an even count), or null for none. */
+export function median(values = []) {
+    const xs = values.filter(Number.isFinite).sort((a, b) => a - b);
+    if (!xs.length) return null;
+    const mid = Math.floor(xs.length / 2);
+    return xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2;
+}
+
+/**
+ * What Charge vs Range offers to plot, by owner choice (2026-12-03): the pack,
+ * the ranges, and the figures that say how fast a stop adds them. Not the
+ * maker's charge specs — the charge-window column already falls back to them.
+ */
+const CHARGE_RANGE_KEYS = new Set([
+    'charging.battery_usable_kwh',
+    'figures.epaRangeMi', 'figures.epaCityMi', 'figures.epaHwyMi',
+    'calc.highwayRange', 'tested.range_mi', 'tested.composite_range_mi',
+    'calc.rangePerChargeMin', 'tested.charge_window_min', 'calc.timeToAdd', 'calc.avgChargeKw',
+]);
+
+/** …and every Best X-min charge window (they share the `chargeBest` scale). */
+export const isChargeRangeColumn = (col) => Boolean(col) && (CHARGE_RANGE_KEYS.has(col.key) || col.scale === 'chargeBest');
+
+/**
+ * The charts the spec chart draws (SpecChart), and what each keeps in chartConfig.
+ * Every mode key is frozen (chartNav.js).
+ *
+ *   kind          'bar' or 'scatter'
+ *   field / x, y  the chartConfig keys of its column, or its two axes
+ *   scopeKey      where its Vehicles: Selection | All lives; `defaultScope` when unset
+ *   axes          the columns a scatter opens on; else the table's first with data
+ *   offers        which columns its field picker lists; all numeric ones when absent
+ *   kindSwitch    shows the Bar | Scatter switch (the two Specifications charts)
+ *
+ * Charge vs Range (`chargevrange`) is a scatter in Charging & Range: how long a
+ * stop takes against how far a pack goes, for every vehicle the filters leave.
+ */
+export const SPEC_CHART_MODES = {
+    specs:        { kind: 'bar', field: 'specsField', scopeKey: 'specScope', defaultScope: 'selection', kindSwitch: true },
+    specscatter:  { kind: 'scatter', x: 'scatterXField', y: 'scatterYField', scopeKey: 'specScope', defaultScope: 'selection', kindSwitch: true },
+    chargevrange: {
+        kind: 'scatter', x: 'chargeRangeX', y: 'chargeRangeY', scopeKey: 'chargeRangeScope', defaultScope: 'all',
+        axes: { x: 'tested.charge_window_min', y: 'figures.epaRangeMi' }, offers: isChargeRangeColumn,
+    },
+};
+
+/** Whether the spec chart draws this mode. */
+export const isSpecChartMode = (mode) => Object.hasOwn(SPEC_CHART_MODES, mode ?? '');
+
+/** Which vehicles a spec chart plots: the reader's choice, else the mode's own. */
+export const specScopeOf = (chartConfig, mode) => {
+    const m = SPEC_CHART_MODES[mode];
+    return m ? (chartConfig?.[m.scopeKey] ?? m.defaultScope) : 'selection';
+};
+
+/** Whether this is a spec chart plotting All — one that needs no selection to draw. */
+export const plotsAll = (chartConfig, mode) => isSpecChartMode(mode) && specScopeOf(chartConfig, mode) === 'all';
 
 /** "Highway range (mi)": the column's name and the unit its figures are shown in. */
 export function axisTitle(col, units = 'imperial') {

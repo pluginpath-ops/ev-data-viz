@@ -1156,10 +1156,10 @@ describe('the seams that broke before', () => {
         expect(app).not.toMatch(/Select a vehicle first/);
         expect(app).toMatch(/entryModeFor\(/);
         expect(app, 'an empty chart must show the shared empty state')
-            .toMatch(/chartMode !== 'specstable' && selectedVehicles\.length === 0 && chartMode !== 'specs' && chartMode !== 'specscatter' && chartMode !== 'drivesetup' && \(\s*<SelectionEmptyState/);
+            .toMatch(/chartMode !== 'specstable' && selectedVehicles\.length === 0 && !isSpecChartMode\(chartMode\) && chartMode !== 'drivesetup' && \(\s*<SelectionEmptyState/);
         // The spec chart can plot every filtered vehicle, so it shows the same
         // empty state itself, with its way out, instead of vanishing.
-        expect(read('src/components/SpecChart.jsx')).toMatch(/<SelectionEmptyState chart="Chart"/);
+        expect(read('src/components/SpecChart.jsx')).toMatch(/<SelectionEmptyState chart=\{labelForMode\(mode\)\}/);
         expect(read('src/components/SelectionEmptyState.jsx')).toMatch(/＋ Add/);
 
         // Selecting here IS the app's selection — no second, local notion of chosen.
@@ -2205,7 +2205,7 @@ describe('the EPA curve explorer follows the pop-out channel (#259)', () => {
     it('the explorer reports its state up, and App broadcasts it', () => {
         expect(read('src/components/epa/EpaSection.jsx')).toMatch(/<EpaCurveExplorer onStateChange=\{onExplorerState\}/);
         expect(app).toMatch(/<EpaSection subtab=\{epaSubtab\} onPlotColumn=\{plotColumn\} onExplorerState=\{setEpaExplorer\}/);
-        expect(app, 'a change must re-broadcast').toMatch(/pairings, epaExplorer, costToDrive, sendState\]/);
+        expect(app, 'a change must re-broadcast').toMatch(/pairings, epaExplorer, costToDrive, vehicleFilters, sendState\]/);
     });
 
     it('the channel carries it both ways, null included', () => {
@@ -2285,7 +2285,7 @@ describe('every chart\'s axis limits go through one door (#478)', () => {
         expect(sync).toMatch(/setChartConfig\(data\.chartConfig\)/);
         expect((sync.match(/^\s+chartConfig,$/gm) || []).length, 'the main tab posts chartConfig on request and on change').toBeGreaterThanOrEqual(2);
         expect(sync, 'no side channel for limits any more').not.toMatch(/viewScale|ScaleSync/);
-        expect(read('src/App.jsx')).toMatch(/\[chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, sendState\]/);
+        expect(read('src/App.jsx')).toMatch(/\[chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters, sendState\]/);
     });
 
     it('Modeled Efficiency · All EVs writes them to its own address and App reads them back', () => {
@@ -3338,7 +3338,7 @@ describe('the spec chart plots the vehicle table’s columns (#450)', () => {
         // Both frames hold the same fields; the link carries them in the spec modes.
         expect(read('src/components/VehicleTableAssumptions.jsx')).toMatch(/<VehicleAssumptionFields/);
         expect(read('src/components/specchart/SpecChartSidebar.jsx')).toMatch(/<VehicleAssumptionFields/);
-        expect(read('src/utils/chartUrlState.js')).toMatch(/chartMode === 'specs' \|\| chartMode === 'specscatter'\)[\s\S]{0,120}encodeAssumptionParams\(chartConfig\.assumptions\)/);
+        expect(read('src/utils/chartUrlState.js')).toMatch(/if \(specMode\) \{\s*for \(const \[key, value\] of encodeAssumptionParams\(chartConfig\.assumptions\)\)/);
     });
 
     it('every chart with box-zoom resets it from the Axis Scale controls and the zoom hint', () => {
@@ -3387,7 +3387,16 @@ describe('the spec chart plots the vehicle table’s columns (#450)', () => {
         expect(read('src/components/specchart/SpecChartSidebar.jsx')).toMatch(/<VehicleFilterBar/);
         expect(chart).toMatch(/useFilteredVehicles\(/);
         expect(app).toMatch(/filters=\{vehicleFilters\}\s+onFiltersChange=\{setVehicleFilters\}\s+chartConfig/);
-        expect(read('src/utils/chartUrlState.js')).toMatch(/chartConfig\.specScope === 'all'[\s\S]{0,160}encodeVehicleFilters\(vehicleFilters\)/);
+        expect(read('src/utils/chartUrlState.js')).toMatch(/const scope = specScopeOf\(chartConfig, chartMode\)[\s\S]{0,320}encodeVehicleFilters\(vehicleFilters\)/);
+    });
+
+    it('draws All in the pop-out and on Home, from the filters it was handed', () => {
+        const sync = read('src/hooks/useChartSync.js');
+        expect(sync).toMatch(/setVehicleFilters\(data\.vehicleFilters\)/);
+        expect((sync.match(/^\s+vehicleFilters,$/gm) || []).length, 'posted on request and on change').toBeGreaterThanOrEqual(2);
+        expect(read('src/components/PopoutView.jsx')).toMatch(/vehicleFilters=\{vehicleFilters\}/);
+        expect(read('src/components/PresentedChart.jsx')).toMatch(/fleet=\{vehicles\}\s+filters=\{vehicleFilters \?\? EMPTY_VEHICLE_FILTERS\}/);
+        expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/vehicleFilters=\{filters\}/);
     });
 
     it('keeps the old chart keys alive in saved links', () => {

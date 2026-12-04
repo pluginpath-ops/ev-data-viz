@@ -36,6 +36,8 @@
  *                 (written before the optimizer had its own tab) opens here.
  *   specs         sf (the field charted)
  *   specscatter   scx scy
+ *   chargevrange  scx scy (its own two, chartConfig.chargeRangeX/Y); ss=sel
+ *                 where it plots the selection (All is its default)
  *   specsize      sv sa se sd (view, written only when not side; what the side view
  *                 lines up on, only when not the front bumper; what the front and rear
  *                 views line up on, only when not the centerline; photos or outlines)
@@ -62,6 +64,7 @@ import {
     AXIS_LIMITS_PARAM, axisLimitsOf, axisLimitsOfLink, encodeAxisLimits, hasAxisLimits, withAxisLimits,
 } from './axisLimits';
 import { encodeVehicleFilters } from './vehicleFilters';
+import { specScopeOf, SPEC_CHART_MODES } from './specChart';
 import { VEHICLE_TABLE_PARAM_PREFIX, encodeAssumptionParams } from './vehicleTable';
 import {
     DEFAULT_RANGE_CHART_TYPE, DEFAULT_EFFICIENCY_UNIT, DEFAULT_COMPARE_ORIENTATION,
@@ -226,7 +229,7 @@ export function parseChartUrl(search) {
         scatterXField: p.get('scx') || null,
         scatterYField: p.get('scy') || null,
         specsField:    p.get('sf')  || null,
-        specScope:     p.get('ss') === 'all' ? 'all' : null,
+        specScope:     ({ all: 'all', sel: 'selection' })[p.get('ss')] ?? null,
         // An unknown value is dropped, not applied: the view would otherwise
         // be handed a chart type it has no entry for.
         rangeChartType: RANGE_CHART_TYPES.includes(rangeChartType) ? rangeChartType : null,
@@ -303,6 +306,22 @@ export function parseChartUrl(search) {
 }
 
 /**
+ * A spec chart link's column(s) and scope, put where its mode keeps them
+ * (SPEC_CHART_MODES): `sf` / `scx` `scy` and `ss` are one set of parameters
+ * for all three. A link names its scope either way: absent is the mode's own.
+ */
+function specChartConfigOfLink(s) {
+    const m = SPEC_CHART_MODES[s.chartMode];
+    if (!m) return {};
+    return {
+        ...(m.kind === 'bar' && s.specsField && { [m.field]: s.specsField }),
+        ...(m.kind === 'scatter' && s.scatterXField && { [m.x]: s.scatterXField }),
+        ...(m.kind === 'scatter' && s.scatterYField && { [m.y]: s.scatterYField }),
+        [m.scopeKey]: s.specScope,
+    };
+}
+
+/**
  * A chart's settings with a link's laid over them: the one place that knows
  * which parsed fields win. App applies a link's state through it once the data
  * has loaded, and a featured comparison applies a chart's through it onto the
@@ -341,11 +360,7 @@ export function chartConfigFromParsed(chart, base, vehicleIds = []) {
         showPoints:    s.showPoints ?? false,
         compositeSpread: s.compositeSpread ?? true,
         addedSpread:     s.addedSpread ?? false,
-        ...(s.scatterXField && { scatterXField: s.scatterXField }),
-        ...(s.scatterYField && { scatterYField: s.scatterYField }),
-        ...(s.specsField    && { specsField: s.specsField }),
-        // A link names its scope either way: absent means the selection.
-        ...((s.chartMode === 'specs' || s.chartMode === 'specscatter') && { specScope: s.specScope ?? 'selection' }),
+        ...specChartConfigOfLink(s),
         ...(s.rangeChartType && { rangeChartType: s.rangeChartType }),
         ...(s.effUnit       && { effUnit: s.effUnit }),
         // A link names its chart either way: absent means the cost chart.
@@ -503,11 +518,13 @@ export function buildChartParams({
         }
     }
 
-    // The spec chart's column, and the scatter's two (table column keys)
-    if (chartMode === 'specs' && chartConfig.specsField) p.set('sf', chartConfig.specsField);
-    if (chartMode === 'specscatter') {
-        if (chartConfig.scatterXField) p.set('scx', chartConfig.scatterXField);
-        if (chartConfig.scatterYField) p.set('scy', chartConfig.scatterYField);
+    // The spec chart's column, and a scatter's two (table column keys), from
+    // wherever the mode keeps them (specChart.js SPEC_CHART_MODES).
+    const specMode = SPEC_CHART_MODES[chartMode];
+    if (specMode?.kind === 'bar' && chartConfig[specMode.field]) p.set('sf', chartConfig[specMode.field]);
+    if (specMode?.kind === 'scatter') {
+        if (chartConfig[specMode.x]) p.set('scx', chartConfig[specMode.x]);
+        if (chartConfig[specMode.y]) p.set('scy', chartConfig[specMode.y]);
     }
 
     // Modeled Efficiency · selected vehicles
@@ -522,12 +539,16 @@ export function buildChartParams({
 
     // The spec chart plots the table's calculated columns, so a link to it
     // carries the assumptions behind them (the table's own `vt_` ones, #450).
-    if (chartMode === 'specs' || chartMode === 'specscatter') {
+    if (specMode) {
         for (const [key, value] of encodeAssumptionParams(chartConfig.assumptions)) p.set(key, value);
         // Plotting every vehicle the filters leave, rather than the selection:
         // the link carries the filters that decide which (#450).
-        if (chartConfig.specScope === 'all') {
-            p.set('ss', 'all');
+        // Written only where it is not the mode's own (`ss=all` on the
+        // Specifications charts, `ss=sel` on Charge vs Range); the filters
+        // whenever it plots All.
+        const scope = specScopeOf(chartConfig, chartMode);
+        if (scope !== specScopeOf({}, chartMode)) p.set('ss', scope === 'all' ? 'all' : 'sel');
+        if (scope === 'all') {
             for (const [key, value] of encodeVehicleFilters(vehicleFilters)) p.set(key, value);
         }
     }

@@ -65,8 +65,14 @@ export function defaultChartConfig() {
         // the spec chart, which plots its calculated columns, share one set.
         assumptions:    { ...DEFAULT_ASSUMPTIONS },
         // What the spec chart plots: the 'selection', or 'all' the vehicles the
-        // filters leave (#450).
-        specScope:      'selection',
+        // filters leave (#450). Unset, the mode's own (specChart.js SPEC_CHART_MODES).
+        specScope:      null,
+        // Charge vs Range (Charging & Range): its own two columns and scope,
+        // so the Specifications scatter keeps what the reader set there.
+        chargeRangeX:     null,
+        chargeRangeY:     null,
+        chargeRangeScope: null,
+        scatterMedians: true,   // both scatters' dashed median lines (settings key `scm`)
         specsField:     null,   // selected column key for the spec chart's bars (a table column, #450)
         // Range & Efficiency's chart type and efficiency unit. Held here, not in
         // the view, so a link — and the pop-out — draw the chart the sender saw.

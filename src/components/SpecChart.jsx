@@ -17,8 +17,10 @@ import {
     vehicleColumnByKey, labeledColumn,
 } from '../utils/vehicleTable';
 import {
-    chartColumns, currentFieldKey, defaultFieldKey, plotValues, isPlottableColumn, isPlottableOnScatter,
+    chartColumns, currentFieldKey, defaultFieldKey, plotValues, isPlottableOnScatter,
+    specScopeOf, SPEC_CHART_MODES,
 } from '../utils/specChart';
+import { labelForMode } from '../constants/chartNav';
 
 /**
  * The spec chart (#450): any column of the vehicle table, plotted for the
@@ -30,8 +32,11 @@ import {
  * (chartConfig), which is what lets the sidebar steer the chart and the table
  * from one place.
  *
- * `mode` is `specs` (bars) or `specscatter`; the two stay separate chart modes
- * so links, pop-outs and help bubbles are unchanged.
+ * `mode` is `specs` (bars), `specscatter`, or `chargevrange` — Charge vs Range
+ * in Charging & Range, a scatter with its own axes and scope whose picker holds
+ * only range and charging fields. What each keeps is SPEC_CHART_MODES
+ * (specChart.js); the modes stay separate so links, pop-outs and help bubbles
+ * each have their own.
  */
 export default function SpecChart({
     mode, onModeChange, vehicles, fleet = null, filters = null, onFiltersChange = null, chartConfig, setChartConfig,
@@ -40,13 +45,16 @@ export default function SpecChart({
 }) {
     const { units, vehicles: allVehicles, performanceCounts } = useAppContext();
     const assumptions = chartConfig.assumptions ?? DEFAULT_ASSUMPTIONS;
-    const scatter = mode === 'specscatter';
+    const spec = SPEC_CHART_MODES[mode];
+    const scatter = spec.kind === 'scatter';
 
     // Which vehicles: the selection, or every vehicle the filters leave (the
-    // same filters as Cards, List and Table — App's). The pop-out has no
-    // filters to apply, so it draws the selection it was handed.
-    const canFilter = Boolean(fleet && filters && onFiltersChange) && !presentationMode;
-    const scope = canFilter && chartConfig.specScope === 'all' ? 'all' : 'selection';
+    // same filters as Cards, List and Table — App's). The pop-out and a Home
+    // panel are handed the filters too, so they draw the same vehicles; only
+    // the live chart can change them.
+    const canAll = Boolean(fleet && filters);
+    const canFilter = canAll && Boolean(onFiltersChange) && !presentationMode;
+    const scope = canAll && specScopeOf(chartConfig, mode) === 'all' ? 'all' : 'selection';
     const { ctx: filterCtx, filtered } = useFilteredVehicles(allVehicles, filters ?? EMPTY_VEHICLE_FILTERS, performanceCounts);
     const plotted = useMemo(() => {
         if (scope !== 'all') return vehicles;
@@ -62,8 +70,8 @@ export default function SpecChart({
 
     // Old links named three fields differently (specChart.js currentFieldKey).
     const barKey = currentFieldKey(chartConfig.specsField);
-    const xKey = currentFieldKey(chartConfig.scatterXField);
-    const yKey = currentFieldKey(chartConfig.scatterYField);
+    const xKey = scatter ? currentFieldKey(chartConfig[spec.x]) : null;
+    const yKey = scatter ? currentFieldKey(chartConfig[spec.y]) : null;
 
     const label = useCallback(
         (col) => labeledColumn(col, assumptions, units, correctionTarget, correctionMode),
@@ -71,8 +79,8 @@ export default function SpecChart({
     );
     const allColumns = useMemo(() => chartColumns(VEHICLE_COLUMNS).map(label), [label]);
     const offered = useMemo(
-        () => (scatter ? allColumns.filter(isPlottableOnScatter) : allColumns),
-        [allColumns, scatter],
+        () => (scatter ? allColumns.filter(c => isPlottableOnScatter(c) && (spec.offers?.(c) ?? true)) : allColumns),
+        [allColumns, scatter, spec],
     );
 
     const plottedKeys = (scatter ? [xKey, yKey] : [barKey]).filter(Boolean);
@@ -84,17 +92,16 @@ export default function SpecChart({
         return plotted.map(v => byId.get(v.id)).filter(Boolean);
     }, [rows, plotted]);
 
-    // Nothing chosen (or a key the table no longer has): open on the first
-    // column the table shows that the selected vehicles have a value for.
-    const valid = (key, numericOnly) => {
-        const col = key && vehicleColumnByKey(key);
-        return col && isPlottableColumn(col) && (!numericOnly || isPlottableOnScatter(col)) ? key : null;
-    };
-    const fallbackBar = defaultFieldKey(allColumns, tableKeys, selectedRows);
-    const fallbackNum = defaultFieldKey(allColumns, tableKeys, selectedRows, { numericOnly: true });
-    const barField = valid(barKey, false) ?? fallbackBar;
-    const xField = valid(xKey, true) ?? fallbackNum;
-    const yField = valid(yKey, true) ?? [fallbackNum, ...offered.map(c => c.key)].find(k => k && k !== xField) ?? fallbackNum;
+    // Nothing chosen (or a key the table no longer has, or this picker does not
+    // offer): open on the mode's own axes, else the first column the table
+    // shows that the plotted vehicles have a value for.
+    const valid = (key) => (key && vehicleColumnByKey(key) && offered.some(c => c.key === key) ? key : null);
+    const fallback = defaultFieldKey(offered, tableKeys, selectedRows, { numericOnly: scatter });
+    const barField = scatter ? null : (valid(barKey) ?? fallback);
+    const xField = scatter ? (valid(xKey) ?? valid(spec.axes?.x) ?? fallback) : null;
+    const yField = scatter
+        ? (valid(yKey) ?? [spec.axes?.y, fallback, ...offered.map(c => c.key)].find(k => valid(k) && k !== xField) ?? fallback)
+        : null;
 
     const colOf = (key) => offered.find(c => c.key === key) ?? null;
     const barCol = colOf(barField);
@@ -117,7 +124,7 @@ export default function SpecChart({
     const [fieldsOpen, setFieldsOpen] = useRememberedOpen('spec-chart-fields', true);
 
     const setBar = (key) => setChartConfig(p => ({ ...p, specsField: key }));
-    const setAxes = ({ x, y }) => setChartConfig(p => ({ ...p, scatterXField: x, scatterYField: y }));
+    const setAxes = ({ x, y }) => setChartConfig(p => ({ ...p, [spec.x]: x, [spec.y]: y }));
     const setAssumptions = (next) => setChartConfig(p => ({ ...p, assumptions: next }));
 
     const nothingToDraw = scatter
@@ -125,7 +132,8 @@ export default function SpecChart({
         : !barPlot?.points.length;
     const plot = scatter
         ? (xCol && yCol && xPlot && yPlot && (
-            <SpecsScatterView xPlot={xPlot} yPlot={yPlot} xCol={xCol} yCol={yCol} colorOf={colorOf} units={units} scope={scope} presentationMode={presentationMode} />
+            <SpecsScatterView xPlot={xPlot} yPlot={yPlot} xCol={xCol} yCol={yCol} colorOf={colorOf} units={units} scope={scope}
+                chartKey={mode} showMedians={chartConfig.scatterMedians ?? true} presentationMode={presentationMode} />
         ))
         : (barCol && barPlot && (
             <SpecsChartView plot={barPlot} col={barCol} colorOf={colorOf} units={units} scope={scope} presentationMode={presentationMode} />
@@ -135,7 +143,7 @@ export default function SpecChart({
         <div className="chart-main">
             {wantsPerformance && performanceLoading && <p className="text-meta">loading tested results…</p>}
             {scope === 'selection' && vehicles.length === 0 && (
-                <SelectionEmptyState chart="Chart" extra="Or switch the sidebar to All." />
+                <SelectionEmptyState chart={labelForMode(mode)} extra="Or switch the sidebar to All." />
             )}
             {plot}
             {vehicles.length + plotted.length > 0 && nothingToDraw && (
@@ -155,14 +163,15 @@ export default function SpecChart({
                 scatter={scatter}
                 scope={scope}
                 canFilter={canFilter}
-                onScopeChange={(next) => setChartConfig(p => ({ ...p, specScope: next }))}
+                onScopeChange={(next) => setChartConfig(p => ({ ...p, [spec.scopeKey]: next }))}
                 selectedCount={vehicles.length}
                 allVehicles={allVehicles}
                 filters={filters}
                 onFiltersChange={onFiltersChange}
                 filterCtx={filterCtx}
                 shownCount={filtered.length}
-                kindSwitch={<SpecChartKind mode={mode} onChange={onModeChange} />}
+                kindSwitch={spec.kindSwitch ? <SpecChartKind mode={mode} onChange={onModeChange} /> : null}
+                wholeList={Boolean(spec.offers)}
                 columns={offered}
                 tableKeys={tableKeys}
                 units={units}
@@ -178,6 +187,8 @@ export default function SpecChart({
                 correctionMode={correctionMode}
                 correctionTarget={correctionTarget}
                 setChartConfig={setChartConfig}
+                medians={chartConfig.scatterMedians ?? true}
+                onMediansChange={(on) => setChartConfig(p => ({ ...p, scatterMedians: on }))}
             />
             {main}
         </div>

@@ -13,6 +13,8 @@ import CostTimeView from './costToDrive/CostTimeView';
 import WeeklyPlanView from './costToDrive/WeeklyPlanView';
 import HomeChargerView from './costToDrive/HomeChargerView';
 import { DEFAULT_COST_TO_DRIVE } from '../constants/costToDrive';
+import { plotsAll, isSpecChartMode } from '../utils/specChart';
+import { EMPTY_VEHICLE_FILTERS } from '../utils/vehicleFilters';
 
 /**
  * One chart, drawn from a bundle of state with no controls around it.
@@ -41,14 +43,18 @@ export default function PresentedChart({
     vehicles, selectedVehicles, chartMode, chartConfig,
     setChartConfig, compareConfig, roadTripConfig, epaConfig, pairings,
     setCompareConfig = null, setRoadTripConfig = null, setEpaConfig = null,
-    costToDrive = DEFAULT_COST_TO_DRIVE,
+    costToDrive = DEFAULT_COST_TO_DRIVE, vehicleFilters = null,
 }) {
     return (
         <AxisLimitsProvider chartConfig={chartConfig} setChartConfig={setChartConfig}>
-        {selectedVehicles.length > 0 && (chartMode === 'specs' || chartMode === 'specscatter') && (
+        {/* On All, the spec chart plots every vehicle the filters leave, so it
+            needs no selection — only the filters the main tab or the link had. */}
+        {(selectedVehicles.length > 0 || plotsAll(chartConfig, chartMode)) && isSpecChartMode(chartMode) && (
             <SpecChart
                 mode={chartMode}
                 vehicles={selectedVehicles.map(id => vehicles.find(v => v.id === id)).filter(Boolean)}
+                fleet={vehicles}
+                filters={vehicleFilters ?? EMPTY_VEHICLE_FILTERS}
                 chartConfig={chartConfig}
                 setChartConfig={setChartConfig ?? (() => {})}
                 correctionMode={chartConfig?.correctionMode ?? DEFAULT_READER_MODE}
