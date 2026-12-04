@@ -81,6 +81,7 @@ export const NO_AXIS_LIMITS = {
     perfcompare:  'Performance Compare draws bars; it has no Axis Scale controls',
     specs:        'The Spec chart is a bar chart of one table column; it has no Axis Scale controls',
     specscatter:  'The Spec scatter fits its axes to the two columns chosen; it has no Axis Scale controls',
+    chargevrange: 'Charge vs Range is the Spec scatter: it fits its axes to the two columns chosen',
     specstable:   'The vehicle table is not a plot',
     specsize:     'The Size chart draws every vehicle to one scale fitted to the frame; its scale is not the reader\'s to move',
     drivesetup:   'Your Driving is a page of settings, not a plot',

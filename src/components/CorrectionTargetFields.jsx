@@ -7,6 +7,7 @@ import {
     speedText, tempText, altitudeText, accessoryText,
 } from '../utils/correctionSettings';
 import { effectiveAccessoryW } from '../utils/accessoryLoad';
+import { useSliderDraft } from '../hooks/useSliderDraft';
 import { DEFAULT_ACCESSORY_W } from '../constants/epa';
 
 /**
@@ -33,6 +34,9 @@ import { DEFAULT_ACCESSORY_W } from '../constants/epa';
  * @param {string[]} [fields]  which conditions to offer. Modeled Efficiency
  *   leaves out 'speedMph': speed is its x axis, so a speed slider would be a
  *   second, contradictory one.
+ * @param {boolean} [commitOnRelease]  set the target only when a slider is let
+ *   go (useSliderDraft) — for the vehicle table and the spec chart, which
+ *   rebuild every vehicle's row on each step. The charts redraw live.
  */
 const ROWS = [
     { key: 'speedMph',     label: 'Speed',     text: speedText },
@@ -52,9 +56,11 @@ const ACCESSORY_ABOUT = 'Accessory Load: everything the car draws that is not tr
     + `Auto follows the temperature: ${DEFAULT_ACCESSORY_W} W while the cabin holds itself, more as heating or A/C is needed. Drag the slider to set it yourself; it then stays put until you press auto. `
     + 'The table is the reference the estimate was read against, and its figures are not yet sourced.';
 
-export default function CorrectionTargetFields({ target, onChange, fields = null }) {
+export default function CorrectionTargetFields({ target, onChange, fields = null, commitOnRelease = false }) {
     const { units } = useAppContext();
-    const t = normalizeCorrectionTarget(target);
+    const draft = useSliderDraft(target, onChange);
+    const t = normalizeCorrectionTarget(commitOnRelease ? draft.shown : target);
+    const slide = commitOnRelease ? draft.edit : onChange;
     const shows = (key) => !fields || fields.includes(key);
     const auto = t.accessoryW == null;
     const accessory = CORRECTION_TARGET_RANGES.accessoryW;
@@ -94,7 +100,8 @@ export default function CorrectionTargetFields({ target, onChange, fields = null
                             max={max}
                             step={step}
                             value={shown[key]}
-                            onChange={e => onChange({ ...t, [key]: Number(e.target.value) })}
+                            onChange={e => slide({ ...t, [key]: Number(e.target.value) })}
+                            {...(commitOnRelease && draft.release)}
                         />
                         <span className="text-label correction-target-value">{text(key === 'accessoryW' ? shown[key] : t[key], units)}</span>
                     </label>

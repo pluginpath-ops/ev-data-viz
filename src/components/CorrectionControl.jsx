@@ -22,9 +22,10 @@ import { DEFAULT_READER_MODE } from '../utils/correctionSettings';
  * every chart and the vehicle table.
  *
  * `fields` passes through to CorrectionTargetFields: Road Trip leaves out the
- * speed, because a trip is corrected to the speed it is driven.
+ * speed, because a trip is corrected to the speed it is driven. So does
+ * `commitOnRelease`, for the spec chart, which redraws every vehicle.
  */
-export default function CorrectionControl({ mode = DEFAULT_READER_MODE, target, setChartConfig, fields = null }) {
+export default function CorrectionControl({ mode = DEFAULT_READER_MODE, target, setChartConfig, fields = null, commitOnRelease = false }) {
     return (
         <>
             <label className="rail-select-row" title="Re-price measured range and efficiency to a common basis. Temperature covers air density and an assumed heating or cooling load; battery conditioning, cold tires and regen limits are not modeled.">
@@ -47,6 +48,7 @@ export default function CorrectionControl({ mode = DEFAULT_READER_MODE, target, 
                 <CorrectionTargetFields
                     target={target}
                     fields={fields}
+                    commitOnRelease={commitOnRelease}
                     onChange={t => setChartConfig(prev => ({ ...prev, correctionTarget: t }))}
                 />
             )}

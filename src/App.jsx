@@ -51,6 +51,7 @@ import { DEFAULT_CHART_MODE, ALL_CHART_MODES, TOP_CHART_CATEGORIES, categoryForM
 import { NavigationContext } from './context/NavigationContext';
 import { platformHref } from './utils/platforms';
 import { decodeVehicleFilters, encodeVehicleFilters, EMPTY_VEHICLE_FILTERS } from './utils/vehicleFilters';
+import { isSpecChartMode } from './utils/specChart';
 import ReferenceSection, { REFERENCE_SUBTABS, DEFAULT_REFERENCE_SUBTAB, referenceSubtabFromParam } from './components/reference/ReferenceSection';
 import { prunePairings } from './utils/pairings';
 import { isEpaPartnerId } from './utils/rangeSource';
@@ -359,8 +360,8 @@ export default function App() {
     };
 
     const { isPopout, sendState } = useChartSync({
-        chartMode, chartConfig, selectedVehicles, compareConfig, roadTripConfig, epaConfig, pairings, epaExplorer, costToDrive,
-        setChartMode, setChartConfig, setVehicleSelection, setCompareConfig, setRoadTripConfig, setEpaConfig, setPairings, setEpaExplorer, setCostToDrive,
+        chartMode, chartConfig, selectedVehicles, compareConfig, roadTripConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters,
+        setChartMode, setChartConfig, setVehicleSelection, setCompareConfig, setRoadTripConfig, setEpaConfig, setPairings, setEpaExplorer, setCostToDrive, setVehicleFilters,
     });
 
     // The featured comparisons (#448), loaded once here so Home and the editor
@@ -964,7 +965,7 @@ export default function App() {
     // ── Broadcast chart state to any open pop-out windows ───────────────────
     useEffect(() => {
         sendState();
-    }, [chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, sendState]);
+    }, [chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters, sendState]);
 
     // The header tab a view is shown under (#338): a vehicle's page (the
     // `runs` view) is under Vehicles & Specs; a chart category drawn under
@@ -1024,6 +1025,7 @@ export default function App() {
                 pairings={pairings}
                 epaExplorer={epaExplorer}
                 costToDrive={costToDrive}
+                vehicleFilters={vehicleFilters}
             />
             </AxisLimitsProvider>
         );
@@ -1334,14 +1336,14 @@ export default function App() {
                       * With none, it says so and points at ＋ Add rather than
                       * being unreachable; the views below draw only once
                       * there is something to plot. */}
-                    {activeChartCategory && chartMode !== 'specstable' && selectedVehicles.length === 0 && chartMode !== 'specs' && chartMode !== 'specscatter' && chartMode !== 'drivesetup' && (
+                    {activeChartCategory && chartMode !== 'specstable' && selectedVehicles.length === 0 && !isSpecChartMode(chartMode) && chartMode !== 'drivesetup' && (
                         <SelectionEmptyState chart={labelForMode(chartMode)} />
                     )}
                     {/* ChargingView is the fall-through: it renders for any mode NOT
                       * listed here, so every new chart mode must be added to this
                       * exclusion list or it silently renders the charging chart
                       * instead of itself. */}
-                    {activeChartCategory && selectedVehicles.length > 0 && chartMode !== 'compare' && chartMode !== 'specs' && chartMode !== 'specstable' && chartMode !== 'specscatter' && chartMode !== 'specsize' && chartMode !== 'roadtrip' && chartMode !== 'optimizer' && chartMode !== 'epacurves' && chartMode !== 'perfcompare' && chartMode !== 'perfcurve' && chartMode !== 'drivesetup' && chartMode !== 'drivecost' && chartMode !== 'driveplan' && chartMode !== 'drivecharger' && (
+                    {activeChartCategory && selectedVehicles.length > 0 && chartMode !== 'compare' && !isSpecChartMode(chartMode) && chartMode !== 'specstable' && chartMode !== 'specsize' && chartMode !== 'roadtrip' && chartMode !== 'optimizer' && chartMode !== 'epacurves' && chartMode !== 'perfcompare' && chartMode !== 'perfcurve' && chartMode !== 'drivesetup' && chartMode !== 'drivecost' && chartMode !== 'driveplan' && chartMode !== 'drivecharger' && (
                         <ChargingView
                             vehicles={chartVehicles}
                             selectedVehicleIds={selectedVehicles}
@@ -1401,7 +1403,7 @@ export default function App() {
                             setChartConfig={setChartConfig}
                         />
                     )}
-                    {activeChartCategory && (chartMode === 'specs' || chartMode === 'specscatter') && (
+                    {activeChartCategory && isSpecChartMode(chartMode) && (
                         <SpecChart
                             mode={chartMode}
                             onModeChange={handleChartModeChange}

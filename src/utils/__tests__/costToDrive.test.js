@@ -491,6 +491,12 @@ describe('a vehicle record', () => {
         expect(p.fast.basis).toBe('spec');
         expect(p.fast.minutes(10, 80)).toBeCloseTo(30, 6);
     });
+
+    it('takes a maker\'s 20→80% time as it stands, where there is no 10→80%', () => {
+        const p = costToDriveVehicle({ ...vehicle, specs: { charging: { charge_time_20_to_80_pct_min: 25 } } }, settings());
+        expect(p.fast.basis).toBe('spec');
+        expect(p.fast.minutes(20, 80)).toBeCloseTo(25, 6);
+    });
 });
 
 describe('against the gas car', () => {

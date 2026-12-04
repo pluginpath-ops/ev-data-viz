@@ -516,18 +516,20 @@ export const CHART_HELP_DEFAULTS = {
         title: 'About the Spec Scatter chart',
         data_source:
             'Plots two numeric fields of the vehicle table against each other — one dot per ' +
-            'selected vehicle — to reveal relationships (e.g. battery size vs range, power vs ' +
-            'price). Both axes are the table’s own figures; only numeric fields are offered.',
+            'selected vehicle, or every vehicle the filters leave when Vehicles is All — to ' +
+            'reveal relationships (e.g. battery size vs range, power vs price). Both axes are ' +
+            'the table’s own figures; only numeric fields are offered.',
         how_to_read:
-            'Each dot is a vehicle (X = one field, Y = another); the dashed gray line is a ' +
-            'best-fit trend across all plotted vehicles. Use it to spot correlations and ' +
-            'outliers — a car well above the line is doing better than its peers on the Y ' +
-            'field for its X value. Vehicles missing either value aren’t plotted; a note ' +
-            'under the chart says how many.',
+            'Each dot is a vehicle (X = one field, Y = another). A ring instead of a dot means a ' +
+            'tested figure was not there and the maker’s or EPA’s stands in — hover it to see ' +
+            'which. The dashed lines through the plot are each axis’s median (Medians, under ' +
+            'Display); the dashed gray slope is a best-fit trend. A car well above the trend is ' +
+            'doing better than its peers on the Y field for its X value. Vehicles missing either ' +
+            'value aren’t plotted; a note under the chart says how many.',
         key_terms:
+            'Ring — a stated figure standing in for a tested one.\n' +
+            'Median line — half the plotted vehicles sit on each side.\n' +
             'Trend line — a least-squares straight-line fit through the dots.\n' +
-            'Outlier — a vehicle far from the trend.\n' +
-            'Correlation — how tightly the dots track the line.\n' +
             'Axes are numeric fields only; units follow your imperial/metric toggle.',
         math_approach:
             'Dots are the table’s values (unit-converted for display). The trend line ' +
@@ -535,6 +537,36 @@ export const CHART_HELP_DEFAULTS = {
             'minimize squared vertical error), drawn from the lowest to the highest X. ' +
             'It’s descriptive only — it doesn’t imply causation, and a few vehicles can ' +
             'swing the slope.',
+    },
+
+    chargevrange: {
+        title: 'About Charge vs Range',
+        data_source:
+            'Every vehicle the filters leave (or your selection), placed by how long a charging ' +
+            'stop takes against how far a pack goes. It opens on charge time over the charge ' +
+            'window against EPA range; the field picker offers only range and charging fields. ' +
+            'Both axes are the vehicle table’s own figures.',
+        how_to_read:
+            'Left is a quicker stop, up is more range: the top left is the road-trip corner. A ring ' +
+            'instead of a dot means a tested figure was not there and the maker’s or EPA’s stands ' +
+            'in — the spec’s charge time, or EPA’s highway range under Highway range; hover it to ' +
+            'see which. The dashed lines are each axis’s median (Medians, under Display); the ' +
+            'dashed gray slope is a best-fit trend. Vehicles missing either value aren’t plotted; ' +
+            'a note under the chart says how many.',
+        key_terms:
+            'Charge time — the vehicle’s own charging test over the charge window (Assumptions), ' +
+            'else the maker’s 10→80% time; a maker’s 20→80% time is read as 10→80% by our tests’ ' +
+            'median ratio, about 1.11. Any other window has no maker figure.\n' +
+            'EPA range / Tested range / Highway range — the label for every vehicle; our range ' +
+            'test only; or our test where there is one, else EPA’s highway figure.\n' +
+            'Ring — a stated figure standing in for a tested one.\n' +
+            'Median line — half the plotted vehicles sit on each side.',
+        math_approach:
+            'Dots are the table’s values (unit-converted for display); the trend line is an ' +
+            'ordinary least-squares fit. Tested range and EPA range are not the same quantity: a ' +
+            'test is at a steady highway speed and corrected to your conditions, while EPA’s ' +
+            'combined figure mixes city and highway cycles. A maker’s charge time is usually ' +
+            'quicker than a test, which is why its points are rings.',
     },
 };
 

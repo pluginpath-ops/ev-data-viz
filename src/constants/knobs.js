@@ -46,6 +46,15 @@ export const KNOB_GROUPS = [
         ],
     },
     {
+        title: 'Charging',
+        blurb: 'How a maker’s stated charge time is read where no test covers the window.',
+        knobs: [
+            { key: 'CHARGE_10_80_PER_20_80', label: 'Charge 10→80% ÷ 20→80%', kind: 'number',
+              min: 1.00, max: 1.50, step: 0.01, unit: '',
+              help: 'A maker that quotes only a 20→80% charge time is read as a 10→80% time by this factor, marked “spec, from 20→80%”. The median of our own tested sessions that cover 10→80% (1.11 from 84 sessions, quartiles 1.09–1.14). Below the even-rate 1.167 because 10→20% is usually a pack’s fastest stretch.' },
+        ],
+    },
+    {
         title: 'Condition correction',
         blurb: 'How a measured range or efficiency figure is re-priced to a common basis. The aero fraction drives every speed and air-density correction: at 0.70 a 70→80 mph correction is +21%, at 0.60 it is ~18%. The heating and cooling a test is assumed to have used is added around it.',
         knobs: [

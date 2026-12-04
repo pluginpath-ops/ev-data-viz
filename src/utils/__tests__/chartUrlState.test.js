@@ -28,6 +28,39 @@ const baseState = (over = {}) => ({
 });
 const build = over => buildChartParams(baseState(over)).toString();
 
+describe('which vehicles a spec chart plots, in its link', () => {
+    const view = 'specifications';
+    const scopeOf = (q) => chartConfigFromParsed(parseChartUrl(q).chart, baseConfig()).specScope ?? null;
+
+    it('writes the scope only where it is not the mode\'s own', () => {
+        const at = (chartMode, over) => new URLSearchParams(build({ view, chartMode, chartConfig: { ...baseConfig(), ...over } }));
+        expect(at('chargevrange', {}).get('ss')).toBeNull();                              // All, its own
+        expect(at('chargevrange', { chargeRangeScope: 'selection' }).get('ss')).toBe('sel');
+        expect(at('specscatter', {}).get('ss')).toBeNull();                               // the selection, its own
+        expect(at('specscatter', { specScope: 'all' }).get('ss')).toBe('all');
+        expect(at('specs', { specScope: 'all' }).get('ss')).toBe('all');
+    });
+
+    it('writes and reads Charge vs Range\'s own axes, apart from the Specifications scatter\'s', () => {
+        const q = at => new URLSearchParams(build({ view: 'efficiency', chartMode: 'chargevrange',
+            chartConfig: { ...baseConfig(), scatterXField: 'year', chargeRangeX: 'calc.highwayRange', ...at } }));
+        expect(q({}).get('scx')).toBe('calc.highwayRange');
+        const read = (search) => chartConfigFromParsed(parseChartUrl(search).chart, baseConfig());
+        const back = read('tab=efficiency&m=chargevrange&scx=tested.range_mi&scy=calc.highwayRange');
+        expect(back.chargeRangeX).toBe('tested.range_mi');
+        expect(back.chargeRangeY).toBe('calc.highwayRange');
+        expect(back.scatterXField).toBeNull();
+    });
+
+    it('reads an absent scope as the mode\'s own, and sel as the selection', () => {
+        expect(scopeOf('tab=specifications&m=specscatter')).toBeNull();
+        expect(scopeOf('tab=specifications&m=specs&ss=all')).toBe('all');
+        const charge = (q) => chartConfigFromParsed(parseChartUrl(q).chart, baseConfig()).chargeRangeScope ?? null;
+        expect(charge('tab=efficiency&m=chargevrange')).toBeNull();
+        expect(charge('tab=efficiency&m=chargevrange&ss=sel')).toBe('selection');
+    });
+});
+
 describe('an untouched chart keeps a short link', () => {
     it('writes the tab and the axes, and none of the new keys', () => {
         const q = new URLSearchParams(build({ selectedVehicles: [3] }));

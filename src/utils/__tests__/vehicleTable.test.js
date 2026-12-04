@@ -9,7 +9,7 @@ import {
 } from '../vehicleTable';
 import { CHARGE_SUMMARY_VERSION } from '../chargeWindows';
 import { VEHICLE_TABLE_PRESETS } from '../vehicleTablePresets';
-import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS } from '../../constants/epa';
+import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, CHARGE_10_80_PER_20_80 } from '../../constants/epa';
 
 const vehicle = (over = {}) => ({
     id: over.id ?? 1, name: 'R1S', make: 'Rivian', model: 'R1S', trim: 'Quad', year: 2025,
@@ -401,6 +401,22 @@ describe('tested range columns (#335)', () => {
         expect(noHwy.notes['calc.pctOfEpaHwy']).toBeNull();
     });
 
+    it('reads Highway range from the test, else EPA hwy, and marks the fallback stated', () => {
+        const tested = buildVehicleRows([vehicle({ socWindowKwh: 95, runs: [test()], epaRange: { hwyMi: 280 } })], { correctionTarget: AT_TEST })[0];
+        expect(tested.values['calc.highwayRange']).toBeCloseTo(294.7, 1);
+        expect(tested.notes['calc.highwayRange']).toBe(tested.notes['tested.range_mi']);
+        expect(tested.tests['calc.highwayRange']).toBe(tested.tests['tested.range_mi']);
+        expect(tested.stated['calc.highwayRange']).toBeUndefined();
+        const epa = buildVehicleRows([vehicle({ epaRange: { hwyMi: 280 } })])[0];
+        expect(epa.values['calc.highwayRange']).toBe(280);
+        expect(epa.notes['calc.highwayRange']).toBe('EPA hwy');
+        expect(epa.tests['calc.highwayRange']).toBeNull();
+        expect(epa.stated['calc.highwayRange']).toBe(true);
+        const neither = buildVehicleRows([vehicle()])[0];
+        expect(neither.values['calc.highwayRange']).toBeNull();
+        expect(neither.notes['calc.highwayRange']).toBeNull();
+    });
+
     it('corrects the composite to the site-wide correction target', () => {
         // Altitude moves only a test that recorded one; an unrecorded one is not invented.
         const v = vehicle({ socWindowKwh: 95, runs: [test({ temperature_f: 70, altitude_ft: 0 })] });
@@ -657,6 +673,23 @@ describe('the charge window (#335)', () => {
         expect(spec.values[W]).toBeNull();
         expect(spec.notes[W]).toBe('spec gives 10→80% only');
         expect(spec.values['calc.rangePerChargeMin']).toBeNull();
+    });
+
+    it('reads a maker\'s 20→80% as 10→80% by the fleet ratio, at 10→80% only', () => {
+        const only20 = (min) => vehicle({ socWindowKwh: 100, epaRangeMi: 300, runs: [],
+            specs: { charging: { charge_time_20_to_80_pct_min: min, max_dc_kw: 250 } } });
+        const r = row(only20(30));
+        expect(r.values[W]).toBeCloseTo(30 * CHARGE_10_80_PER_20_80);
+        expect(r.notes[W]).toBe('spec, from 20→80%');
+        expect(r.stated[W]).toBe(true);
+        expect(r.values['calc.rangePerChargeMin']).toBeCloseTo(210 / (30 * CHARGE_10_80_PER_20_80));
+        // A stated 10→80% wins; any other window has none.
+        const both = vehicle({ runs: [], specs: { charging: { charge_time_10_to_80_pct_min: 33, charge_time_20_to_80_pct_min: 30 } } });
+        expect(row(both).values[W]).toBe(33);
+        expect(row(only20(30), { windowFrom: 20, windowTo: 80 }).values[W]).toBeNull();
+        // A tested time is not stated.
+        expect(row(car([session(21)])).stated[W]).toBeUndefined();
+        expect(row(car([])).stated[W]).toBe(true);
     });
 
     it('sets aside a charger-limited test, and says so when that leaves nothing', () => {

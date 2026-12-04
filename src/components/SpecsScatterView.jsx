@@ -4,7 +4,8 @@ import { useTheme } from '../hooks/useTheme';
 import { chartTheme, chartFonts, applyChartDefaults } from '../utils/chartTheme';
 import { fieldFigureSource, epaCreditsForFields } from '../utils/vehicleFigures';
 import { placeLabels } from '../utils/labelPlacement';
-import { axisTitle, betterNote, missingNote } from '../utils/specChart';
+import { axisTitle, betterNote, missingNote, median } from '../utils/specChart';
+import { unitFor } from '../utils/vehicleTable';
 import ChartInfoBubble from './ChartInfoBubble';
 import PlotFrame from './charts/PlotFrame';
 import { useChartPng } from '../hooks/useChartPng';
@@ -63,6 +64,52 @@ const pointLabelPlugin = {
     },
 };
 
+// ── Median lines ─────────────────────────────────────────────────────────────
+
+/**
+ * A dashed line at each axis's median, named at its end ("median 28 min").
+ * Drawn under the points. Its values come in the plugin's options
+ * (`plugins.medianLines`), null when the lines are off.
+ */
+const medianLinesPlugin = {
+    id: 'medianLines',
+    beforeDatasetsDraw(chart, _args, opts) {
+        if (!opts?.lines) return;
+        const { x: xScale, y: yScale } = chart.scales;
+        const area = chart.chartArea;
+        const ctx = chart.ctx;
+        const fonts = chartFonts();
+        const { axis, tick } = chartTheme();
+        ctx.save();
+        ctx.strokeStyle = axis;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.font = `${fonts.badge}px ${fonts.sans}`;
+        ctx.fillStyle = tick;
+        const { x, y } = opts.lines;
+        if (x) {
+            const px = xScale.getPixelForValue(x.value);
+            ctx.beginPath(); ctx.moveTo(px, area.top); ctx.lineTo(px, area.bottom); ctx.stroke();
+            ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+            ctx.fillText(x.text, px + 4, area.top + 2);
+        }
+        if (y) {
+            const py = yScale.getPixelForValue(y.value);
+            ctx.beginPath(); ctx.moveTo(area.left, py); ctx.lineTo(area.right, py); ctx.stroke();
+            ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+            ctx.fillText(y.text, area.right - 2, py - 2);
+        }
+        ctx.restore();
+    },
+};
+
+/** "median 28 min", at the column's own precision. */
+function medianText(value, col, units) {
+    const unit = unitFor(col, units);
+    const n = value.toLocaleString(undefined, { maximumFractionDigits: col.digits ?? 1 });
+    return `median ${n}${unit ? ` ${unit}` : ''}`;
+}
+
 // ── SpecsScatterView ──────────────────────────────────────────────────────────
 
 /**
@@ -75,8 +122,13 @@ const pointLabelPlugin = {
  *   xCol, yCol    {object}  the table columns, labeled
  *   colorOf       {(vehicleId) => string}
  *   units         {string}
+ *   chartKey      {string}  its help bubble: the mode (specscatter, chargevrange)
+ *   showMedians   {boolean} a dashed line at each axis's median
+ *
+ * A point is a ring, not a dot, where either figure is stated rather than
+ * tested (`stated` on the point: the spec's charge time, EPA's highway range).
  */
-export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, units, scope = 'selection', presentationMode = false }) {
+export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, units, scope = 'selection', chartKey = 'specscatter', showMedians = true, presentationMode = false }) {
     const { isDark } = useTheme();
 
     // A point needs both axes: the vehicles that have an X and a Y.
@@ -95,6 +147,18 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
     const xLabel = axisTitle(xCol, units);
     const yLabel = axisTitle(yCol, units);
 
+    // Across the vehicles plotted; none with fewer than three, where a median says nothing.
+    const medians = useMemo(() => {
+        if (!showMedians || pairs.length < 3) return null;
+        const mx = median(pairs.map(p => p.x.value));
+        const my = median(pairs.map(p => p.y.value));
+        return {
+            x: { value: mx, text: medianText(mx, xCol, units) },
+            y: { value: my, text: medianText(my, yCol, units) },
+        };
+    }, [showMedians, pairs, xCol, yCol, units]);
+    const anyRing = pairs.some(p => p.x.stated || p.y.stated);
+
     useEffect(() => {
         if (!canvasRef.current || !pairs.length) return;
 
@@ -104,17 +168,22 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
 
         // Build per-vehicle datasets (one point each)
         const vehicleNames = buildVehicleLabels(plottedVehicles);
-        const basis = (source) => (source ? ` (${source.basis})` : '');
+        // Where the figure came from: a resolved figure's source, else the cell's note.
+        const basis = (source, note) => (source ? ` (${source.basis})` : note ? ` (${note})` : '');
         const vehicleDatasets = pairs.map(({ x, y }) => {
             const v = x.row.vehicle;
             const color = colorOf(v.id);
+            const ring = x.stated || y.stated;
             return {
                 label:           vehicleNames.get(v.id)?.short ?? x.row.values.name,
                 data:            [{ x: x.value, y: y.value }],
-                backgroundColor: color,
+                backgroundColor: ring ? 'transparent' : color,
                 borderColor:     color,
-                pointRadius:     8,
+                borderWidth:     ring ? 2.5 : 1,
+                pointRadius:     ring ? 6.5 : 8,
                 pointHoverRadius: 11,
+                _noteX: x.note,
+                _noteY: y.note,
                 _textX: x.text,
                 _textY: y.text,
                 // Resolved figures name their source (#323, #324); null otherwise.
@@ -165,6 +234,7 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
+                    medianLines: { lines: medians },
                     // Off: every point is already labeled and a whole-database
                     // selection makes the legend dozens of rows tall.
                     legend: { display: false },
@@ -180,8 +250,8 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
                             label: ctx => {
                                 const ds = ctx.dataset;
                                 return [
-                                    `${xCol.label}: ${ds._textX}${basis(ds._sourceX)}`,
-                                    `${yCol.label}: ${ds._textY}${basis(ds._sourceY)}`,
+                                    `${xCol.label}: ${ds._textX}${basis(ds._sourceX, ds._noteX)}`,
+                                    `${yCol.label}: ${ds._textY}${basis(ds._sourceY, ds._noteY)}`,
                                 ];
                             },
                         },
@@ -192,14 +262,14 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
                     y: { title: { display: true, text: yLabel, font: { size: fonts.label }, color: legendColor }, ticks: { color: tickColor }, grid: { color: gridColor } },
                 },
             },
-            plugins: [pointLabelPlugin],
+            plugins: [medianLinesPlugin, pointLabelPlugin],
         });
 
         return () => {
             chartRef.current?.destroy();
             chartRef.current = null;
         };
-    }, [pairs, plottedVehicles, xCol, yCol, xLabel, yLabel, colorOf, units, isDark]);
+    }, [pairs, plottedVehicles, xCol, yCol, xLabel, yLabel, colorOf, units, isDark, medians]);
 
     // ── The frame's caption, and its export ─────────────────────────────────
     // Both axes lived in <select>s above the canvas and the export flattened
@@ -212,6 +282,7 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
     const plotSubtitle = [
         units === 'metric' ? 'metric' : 'imperial',
         ...[['X', xCol], ['Y', yCol]].map(([axis, c]) => betterNote(c) && `${axis}: ${betterNote(c)}`),
+        anyRing && '○ no test: the maker’s or EPA’s figure',
     ].filter(Boolean).join(' · ');
 
     // Spec values are the manufacturer's; EPA is credited when a plotted
@@ -252,7 +323,7 @@ export default function SpecsScatterView({ xPlot, yPlot, xCol, yCol, colorOf, un
             </div>
         </PlotFrame>
         {dropped && <p className="text-note spec-chart-dropped">{dropped}</p>}
-        {!presentationMode && <ChartInfoBubble chartKey="specscatter" />}
+        {!presentationMode && <ChartInfoBubble chartKey={chartKey} />}
         </>
     );
 }
