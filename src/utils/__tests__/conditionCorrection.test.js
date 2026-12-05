@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { correctionFactor, applyCorrection, correctionNote, runConditions } from '../conditionCorrection';
+import { correctionFactor, applyCorrection, correctionNote, runConditions, correctionBreakdown } from '../conditionCorrection';
+import { correctionBoxText, correctionTooltipLines } from '../correctionSettings';
 import { airDensityRatio, temperatureDensityRatio } from '../epaDerivations';
 
 const STD = { speedMph: 70, altitudeFt: 0, temperatureF: 70 };
@@ -270,5 +271,86 @@ describe('what a run says about its consumption', () => {
         expect(runConditions({ energy_kwh: 70 }).whPerMile).toBeNull();
         expect(runConditions({ energy_kwh: 0, distance_miles: 200 }).whPerMile).toBeNull();
         expect(runConditions(null).whPerMile).toBeNull();
+    });
+});
+
+describe('correctionBreakdown', () => {
+    const cond = { speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8, windDirDeg: 90 };
+
+    it('has the net factor and a row per corrected condition, in a fixed order', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.factor).toBeCloseTo(correctionFactor(cond, { mode: 'aero_wind' }).factor, 9);
+        expect(b.rows.map(r => r.axis)).toEqual(['speed', 'altitude', 'temperature', 'wind']);
+    });
+
+    it('prices a condition already at target at nothing', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.rows.find(r => r.axis === 'speed').pct).toBeCloseTo(0, 9);
+        expect(b.rows.find(r => r.axis === 'altitude').pct).toBeCloseTo(0, 9);
+    });
+
+    it('moves a cold test up and a crosswind test up', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.rows.find(r => r.axis === 'temperature').pct).toBeGreaterThan(0);
+        expect(b.rows.find(r => r.axis === 'wind').pct).toBeGreaterThan(0);
+    });
+
+    it('leaves wind out of a mode that does not correct it', () => {
+        expect(correctionBreakdown(cond, { mode: 'aero' }).rows.map(r => r.axis)).not.toContain('wind');
+    });
+
+    it('marks a blank axis assumed and starts it from the assumption', () => {
+        const row = correctionBreakdown({ ...cond, temperatureF: null }, { mode: 'aero' }).rows.find(r => r.axis === 'temperature');
+        expect(row.assumed).toBe(true);
+    });
+
+    it('gives no rows for mode none, and none for a mixed cycle\'s speed', () => {
+        expect(correctionBreakdown(cond, { mode: 'none' }).rows).toEqual([]);
+        expect(correctionBreakdown({ ...cond, speedBasis: 'mixed' }, { mode: 'aero' }).rows.map(r => r.axis)).not.toContain('speed');
+    });
+});
+
+describe('correctionBoxText', () => {
+    const b = correctionBreakdown({ speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8 }, { mode: 'aero_wind' });
+
+    it('writes from→to per condition, the tested figure first', () => {
+        const t = correctionBoxText(b, 'imperial', '342 mi');
+        expect(t.full.rows[0]).toEqual({ label: 'Tested', pct: '342 mi' });
+        expect(t.full.rows.map(r => r.label)).toEqual(['Tested', '70→70 mph', '0→0 ft', '51→70°F', 'wind 8→0']);
+        expect(t.compact.rows.map(r => r.label)).toEqual(['Tested', 'speed', 'alt.', 'temp', 'wind']);
+    });
+
+    it('shows nothing as 0% and a net with a sign', () => {
+        const t = correctionBoxText(b, 'imperial');
+        expect(t.full.rows[0].pct).toBe('0%');
+        expect(t.net.startsWith('+')).toBe(true);
+    });
+
+    it('speaks metric', () => {
+        expect(correctionBoxText(b, 'metric').full.rows.map(r => r.label)).toContain('11→21°C');
+    });
+});
+
+describe('correctionTooltipLines', () => {
+    const conditions = { speedMph: 70, altitudeFt: 0, temperatureF: null, windMph: 8 };
+    const result = correctionFactor(conditions, { mode: 'aero_wind' });
+    const lines = correctionTooltipLines({ ...result, breakdown: correctionBreakdown(conditions, { mode: 'aero_wind' }) }, '342 mi');
+
+    it('leads with the tested figure, then each condition, then the net', () => {
+        expect(lines[0]).toBe('Tested: 342 mi');
+        expect(lines).toContain('  70→70 mph: 0%');
+        expect(lines[lines.findIndex(l => l.startsWith('Correction:')) - 1]).toMatch(/^ {2}wind /);
+    });
+
+    it('puts the wind direction on the wind row', () => {
+        const c = { speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8, windDirDeg: 90 };
+        const r = correctionFactor(c, { mode: 'aero_wind' });
+        const l = correctionTooltipLines({ ...r, breakdown: correctionBreakdown(c, { mode: 'aero_wind' }) }, null);
+        expect(l.some(x => x.startsWith('  wind 8→0 @ 90°: '))).toBe(true);
+    });
+
+    it('keeps what the correction could not do, without repeating the headline', () => {
+        expect(lines.some(l => l.startsWith('temperature not recorded'))).toBe(true);
+        expect(lines.some(l => l.startsWith('corrected '))).toBe(false);
     });
 });

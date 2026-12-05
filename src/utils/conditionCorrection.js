@@ -361,6 +361,57 @@ export function correctionFactor(conditions, {
 }
 
 /**
+ * The correction taken apart: what each condition moved the figure by.
+ *
+ * Each row is that condition corrected ALONE, the others held at the target
+ * (wind: given the test's own speed, since wind needs a held speed to add to).
+ * The factor is not a sum — the heater swap leans on speed and temperature
+ * together — so the rows need not add up to the net, and are shown beside it
+ * as "each on its own".
+ *
+ * A row exists for every axis the correction used, recorded or assumed
+ * (`assumed: true`). `from`/`to` are in mph, ft, °F and mph of wind (to = 0).
+ *
+ * @returns {{ factor: number, rows: Array<{ axis: string, from: number, to: number, assumed: boolean, pct: number, dirDeg?: number|null }> }}
+ *   (`dirDeg`: the wind row's direction, 0° a tailwind)
+ */
+export function correctionBreakdown(conditions, opts = {}) {
+    const net = correctionFactor(conditions, opts);
+    const target = opts.target ?? STANDARD_CONDITIONS;
+    const assumedConditions = opts.assumed ?? ASSUMED_TEST_CONDITIONS;
+    const used = new Set([...net.applied, ...net.assumed.map(a => a.axis)]);
+    const assumedAxes = new Set(net.assumed.map(a => a.axis));
+    const factorOf = (c) => correctionFactor(c, opts).factor;
+    // Every axis at the target (no effect), except the ones a row names.
+    const held = { ...conditions, speedMph: target.speedMph, altitudeFt: target.altitudeFt, temperatureF: target.temperatureF, windMph: 0, windDirDeg: null };
+
+    const AXES = [
+        { axis: 'speed',       key: 'speedMph',     to: target.speedMph },
+        { axis: 'altitude',    key: 'altitudeFt',   to: target.altitudeFt },
+        { axis: 'temperature', key: 'temperatureF', to: target.temperatureF },
+        { axis: 'wind',        key: 'windMph',      to: 0 },
+    ];
+    const rows = [];
+    for (const { axis, key, to } of AXES) {
+        if (!used.has(axis)) continue;
+        const assumed = assumedAxes.has(axis);
+        // A blank axis stays blank, so correctionFactor assumes it as it did for the net.
+        const own = assumed ? null : conditions[key];
+        const fromKey = { speedMph: 'speedMph', altitudeFt: 'altitudeFt', temperatureF: 'temperatureF' }[key];
+        const from = assumed ? assumedConditions[fromKey] : Number(own);
+        let factor;
+        if (axis === 'wind') {
+            const still = { ...held, speedMph: conditions.speedMph };
+            factor = factorOf({ ...still, windMph: own, windDirDeg: conditions.windDirDeg }) / factorOf(still);
+        } else {
+            factor = factorOf({ ...held, [key]: own });
+        }
+        rows.push({ axis, from, to, assumed, pct: (factor - 1) * 100, ...(axis === 'wind' ? { dirDeg: conditions.windDirDeg ?? null } : {}) });
+    }
+    return { factor: net.factor, rows };
+}
+
+/**
  * One range test corrected, as the Range chart draws it: the factor, and the
  * distance it scales. Correcting the distance corrects range AND efficiency in
  * every unit, since both are linear in it, so the chart corrects nothing else.
@@ -402,10 +453,12 @@ export function applyCorrection({ miPerKwh, miPerSoc }, factor) {
  * A short human note for a corrected series — what moved it, and by how much.
  * Charts show this so a corrected number never passes for a measured one.
  */
-export function correctionNote({ factor, applied, missing, skipped, assumed = [], assumedConsumptionWhMi = null }) {
+export function correctionNote(result) {
+    const { factor, applied, assumed = [] } = result;
+    const caveats = correctionCaveats(result);
     // A skipped axis is worth saying even when nothing was corrected: "not
     // corrected because we cannot" is a different claim from "not corrected".
-    if (!applied?.length && !skipped?.length && !assumed?.length) return null;
+    if (!applied?.length && !assumed.length && !caveats.length) return null;
 
     const parts = [];
     const moved = [...(applied ?? []), ...assumed.map(a => a.axis)].map(axisName);
@@ -413,6 +466,16 @@ export function correctionNote({ factor, applied, missing, skipped, assumed = []
         const pct = (factor - 1) * 100;
         parts.push(`corrected ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% for ${moved.join(', ')}`);
     }
+    return [...parts, ...caveats].join(' · ');
+}
+
+/**
+ * What a correction could NOT do, or leaned on a stand-in for — the note
+ * without its "corrected +x% for …" headline, for a tooltip that already
+ * breaks the headline down (correctionTooltipLines).
+ */
+export function correctionCaveats({ missing, skipped, assumed = [], assumedConsumptionWhMi = null }) {
+    const parts = [];
     for (const s of skipped ?? []) parts.push(`${axisName(s.axis)} not corrected (${s.reason})`);
     // The heater's watts became range through a consumption the test did not
     // record, so the figure leans on a stand-in, and says so.
@@ -423,5 +486,5 @@ export function correctionNote({ factor, applied, missing, skipped, assumed = []
     // A blank wind is calm air by decision, not a gap, so it goes unsaid.
     const unassumed = (missing ?? []).filter(m => m !== 'wind' && !assumed.some(a => a.axis === m));
     if (unassumed.length) parts.push(`no ${unassumed.join('/')} recorded`);
-    return parts.join(' · ');
+    return parts;
 }
