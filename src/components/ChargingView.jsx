@@ -1495,11 +1495,13 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                         { key: 'g', name: 'Range', unit: distanceLabel(units), xAxis: axisForBasis('range', rangeBasis), fallback: null },
                     ]}
                     xAxis={raceActive ? 'time' : chartConfig.xAxis}
-                    startField={<>
+                    // Only where the X axis is a level of charge: on Time, Race mode
+                    // owns the start; on a rate or an Added axis there is none to set.
+                    startField={!raceActive && (chartConfig.xAxis === 'soc' || chartConfig.xAxis === axisForBasis('range', rangeBasis)) ? <>
                         <span className="text-label">Playback from</span>
                         {startField}
                         <span className="race-mode-unit">% start</span>
-                    </>}
+                    </> : null}
                     minSpeed={10} maxSpeed={1000} defaultSpeed={100} />
             )}
 
