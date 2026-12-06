@@ -3636,6 +3636,24 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
     z-index: 1;
 }
 .playback-play { min-width: 5.5rem; }
+.playback-track {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    --thumb: 16px;
+}
+/* Start and Stop on the scrubber, under the track. */
+.playback-mark {
+    position: absolute;
+    top: 100%;
+    left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at));
+    width: 2px;
+    height: 7px;
+    margin-left: -1px;
+    background: var(--color-text-primary);
+    pointer-events: none;
+}
 .playback-scrubber {
     flex: 1;
     min-width: 0;
@@ -3646,6 +3664,12 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
     font-variant-numeric: tabular-nums;
     color: var(--color-text-primary);
     white-space: nowrap;
+}
+.playback-stop-kind {
+    width: auto;
+}
+.playback-stop-input {
+    width: 5rem;
 }
 .playback-speed-slider {
     width: 7rem;

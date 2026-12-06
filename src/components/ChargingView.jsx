@@ -42,6 +42,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useRunSelection } from '../hooks/useRunSelection';
 import { vehicleSetKey, colorPicksSetter } from '../utils/colorPicks';
 import { convDistance } from '../utils/unitConversions';
+import { distanceLabel } from '../utils/unitConversions';
 import { chargingAxisOptions, axisForBasis, DEFAULT_RANGE_BASIS } from '../utils/chargingAxes';
 import AxisPicker from './AxisPicker';
 import ZoomHint from './ZoomHint';
@@ -528,6 +529,20 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
 
     // An explicit choice wins; otherwise follow the data as the selection changes.
     const raceThreshold = chartConfig.raceThreshold ?? commonSoc ?? 10;
+    // The start SoC: the Race mode and Added from fields, and the playback
+    // bar's. Cleared, it follows the data again (commonSoc).
+    const startField = (
+        <NumberInput
+            min={0} max={100} integer allowEmpty
+            value={chartConfig.raceThreshold ?? commonSoc}
+            placeholder={commonSoc != null ? String(commonSoc) : '10'}
+            onChange={v => setChartConfig({ ...chartConfig, raceThreshold: v })}
+            className="form-input soc-input"
+            title={commonSoc != null && chartConfig.raceThreshold == null
+                ? `Lowest SoC every selected run reaches (${commonSoc}%) — no run is dropped at this value.`
+                : 'The SoC every curve starts from'}
+        />
+    );
 
     /** Composite id → its live build; null when too few of its tests reach the start. */
     const liveComposites = useMemo(() => {
@@ -779,6 +794,12 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             const clockZero = measuresFromStart ? timeOffset
                 : (alignSeries(rawData, raceThreshold)?.offset ?? rawData.find(p => p.time != null)?.time ?? 0);
             const clockOf = (d) => (d.time != null ? d.time - clockZero : null);
+            // What Stop at reads, whatever the X axis is: SoC (s) and range (g).
+            const stopRangeKey = axisForBasis('range', rangeBasis);
+            const stopFields = (d) => ({
+                s: d.soc ?? null,
+                g: convertAxisValue(scaleRange(getFieldValue(d, stopRangeKey, vehicleBattery, rateRange), stopRangeKey, rangeK), stopRangeKey),
+            });
 
             // 4. Y1 dataset
             const getY = (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.yAxis, vehicleBattery, rateRange), chartConfig.yAxis, rangeK), chartConfig.yAxis);
@@ -788,8 +809,8 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 // its test spread. An interpolated race-mode start reads n from
                 // its neighbors; a projected one has none and counts as thin.
                 .map(d => composite
-                    ? { x: getX(d), y: getY(d), t: clockOf(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
-                    : { x: getX(d), y: getY(d), t: clockOf(d) })
+                    ? { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
+                    : { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d) })
                 .filter(p => p.x != null && p.y != null);
             if (y1Points.length === 0) return [];
 
@@ -840,7 +861,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     }
                 } else {
                     edge = (key) => workingData
-                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null, t: clockOf(d) }))
+                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null, t: clockOf(d), ...stopFields(d) }))
                         .filter(p => p.x != null);
                 }
                 const lo = edge('spreadLo');
@@ -897,7 +918,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             // 5. Y2 dataset (hidden from legend; dashed line + triangle points)
             if (chartConfig.y2Axis) {
                 const y2Points = workingData
-                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, rateRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis), t: clockOf(d) }))
+                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, rateRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis), t: clockOf(d), ...stopFields(d) }))
                     .filter(p => p.x != null && p.y != null);
                 if (y2Points.length > 0) {
                     result.push({
@@ -1193,8 +1214,8 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     indented: it modifies X, it is not a fourth axis. An "… Added"
                     axis always measures from the start, so it shows the start
                     alone — no switch, as there is nothing to turn off. */}
-                {(isTimeAxis || plotsAdded || playback.engaged) && (
-                    <div className={`race-mode${measuresFromStart || playback.engaged ? ' is-on' : ''}`}>
+                {(isTimeAxis || plotsAdded) && (
+                    <div className={`race-mode${measuresFromStart ? ' is-on' : ''}`}>
                         {isTimeAxis ? (
                             <label className="race-mode-switch" title="Shift every run so the chosen SoC lands at t = 0, making the curves comparable. Off, each run starts at its own zero.">
                                 <input
@@ -1206,26 +1227,10 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                                 <span className="race-mode-label">Race mode</span>
                             </label>
                         ) : (
-                            <span className="race-mode-label">{plotsAdded ? 'Added from' : 'Playback from'}</span>
+                            <span className="race-mode-label">Added from</span>
                         )}
                         <span className="race-mode-start">
-                            {/* Cleared, it follows the data again (commonSoc). */}
-                            <NumberInput
-                                id="align-soc"
-                                min={0} max={100} integer allowEmpty
-                                value={chartConfig.raceThreshold ?? commonSoc}
-                                placeholder={commonSoc != null ? String(commonSoc) : '10'}
-                                onChange={v => setChartConfig({ ...chartConfig, raceThreshold: v })}
-                                disabled={!measuresFromStart && !playback.engaged}
-                                className="form-input soc-input"
-                                title={commonSoc != null && chartConfig.raceThreshold == null
-                                    ? `Lowest SoC every selected run reaches (${commonSoc}%) — no run is dropped at this value.`
-                                    : 'The SoC every curve starts from'}
-                            />
-                            {/* "% start" rather than "Align start at: … % SoC".
-                                The switch beside it already says what is being
-                                aligned, so the field only has to say what its
-                                number IS. */}
+                            {startField}
                             <span className="race-mode-unit">% start</span>
                         </span>
                     </div>
@@ -1485,6 +1490,18 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
 
             {selectedRuns.length > 0 && (
                 <PlaybackControl playback={playback} chartRef={chartInstance}
+                    stopOptions={[
+                        { key: 's', name: 'SoC', unit: '%', xAxis: 'soc', fallback: 80 },
+                        { key: 'g', name: 'Range', unit: distanceLabel(units), xAxis: axisForBasis('range', rangeBasis), fallback: null },
+                    ]}
+                    xAxis={raceActive ? 'time' : chartConfig.xAxis}
+                    // Only where the X axis is a level of charge: on Time, Race mode
+                    // owns the start; on a rate or an Added axis there is none to set.
+                    startField={!raceActive && (chartConfig.xAxis === 'soc' || chartConfig.xAxis === axisForBasis('range', rangeBasis)) ? <>
+                        <span className="text-label">Playback from</span>
+                        {startField}
+                        <span className="race-mode-unit">% start</span>
+                    </> : null}
                     minSpeed={10} maxSpeed={1000} defaultSpeed={100} />
             )}
 

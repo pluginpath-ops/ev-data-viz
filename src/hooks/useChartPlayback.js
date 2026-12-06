@@ -18,7 +18,7 @@ import { playbackPlugins } from '../utils/chartPlayback';
  * @param {{ clockFromX?: boolean }} opts  clockFromX: the X axis is the clock.
  */
 export function useChartPlayback({ clockFromX = false } = {}) {
-    const stateRef = useRef({ active: false, now: 0, clockFromX, onExtent: null, listeners: new Set() });
+    const stateRef = useRef({ active: false, now: 0, clockFromX, stopX: null, stopKey: 'x', stopLine: true, onExtent: null, listeners: new Set() });
     // Before the view's own effects build the chart.
     useLayoutEffect(() => { stateRef.current.clockFromX = clockFromX; }, [clockFromX]);
     const [engaged, setEngaged] = useState(false);
