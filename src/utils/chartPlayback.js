@@ -318,7 +318,8 @@ export function playbackPlugins(stateRef) {
                 const startX = startXOf(chart.data.datasets);
                 for (const x of [startX, s.stopLine ? s.stopX : null]) if (x != null) drawVLine(chart, x);
             }
-            // A play symbol where each series starts (its clock reads zero): on a
+            // A play symbol where each series starts (its clock reads zero), once the
+            // line reaches it: on a
             // range axis the starts differ, and the symbol says where each one is.
             if (!s.clockFromX) {
                 chart.data.datasets.forEach((ds, i) => {
@@ -327,7 +328,8 @@ export function playbackPlugins(stateRef) {
                     if (!hasClock(full)) return;
                     const at = pointAtField(full, 0, 't');
                     const yScale = scales[ds.yAxisID ?? 'y'];
-                    if (!at || !yScale || !isNum(at.x) || !isNum(at.y)) return;
+                    // Not before the line gets there.
+                    if (!at || s.now < at.t || !yScale || !isNum(at.x) || !isNum(at.y)) return;
                     const px = xScale.getPixelForValue(at.x), py = yScale.getPixelForValue(at.y);
                     if (px < chartArea.left || px > chartArea.right || py < chartArea.top || py > chartArea.bottom) return;
                     const r = ds.yAxisID === 'y2' ? 4 : 6;
