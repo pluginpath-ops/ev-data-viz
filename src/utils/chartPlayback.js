@@ -16,6 +16,11 @@
  * does not grow as the series do.
  */
 
+import { withAlpha } from './colorUtils';
+
+/** Line opacity before the start and after the stop. */
+const FADED_ALPHA = 0.3;
+
 /** Speeds are a log scale: the slider's 0..1 position → a speed factor. */
 export function speedAt(pos, min, max) {
     const p = Math.min(1, Math.max(0, pos));
@@ -70,9 +75,13 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
  */
 export function sliceByClock(points, now) {
     const out = [];
+    // Points after the last clocked one (a composite's curve run on past its
+    // timed part) have no time to show at; a series is done where its clock ends.
+    let lastClocked = -1;
+    points.forEach((p, i) => { if (isNum(p.t)) lastClocked = i; });
     for (let i = 0; i < points.length; i++) {
         const p = points[i];
-        if (!isNum(p.t)) { out.push(p); continue; }
+        if (!isNum(p.t)) { if (i < lastClocked) out.push(p); continue; }
         if (p.t <= now) { out.push(p); continue; }
         const prev = out[out.length - 1];
         if (prev && isNum(prev.t) && now > prev.t && isNum(prev.x) && isNum(p.x)) {
@@ -97,6 +106,63 @@ function yAtX(points, x) {
         }
     }
     return null;
+}
+
+/** The X where the clock reads zero: the start, as the first clocked series has it. */
+export function startXOf(datasets) {
+    for (const ds of datasets) {
+        const pts = ds._playbackFull ?? ds.data ?? [];
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            if (!isNum(p.t) || p.t < 0) continue;
+            const prev = pts[i - 1];
+            if (p.t === 0 || !prev || !isNum(prev.t) || !isNum(prev.x) || !isNum(p.x)) return isNum(p.x) ? p.x : null;
+            return prev.x + (p.x - prev.x) * (0 - prev.t) / (p.t - prev.t);
+        }
+    }
+    return null;
+}
+
+/** A faint dotted vertical line at X `x`, across the plot. */
+function drawVLine(chart, x) {
+    const { ctx, chartArea, scales } = chart;
+    const px = scales.x.getPixelForValue(x);
+    if (px < chartArea.left || px > chartArea.right) return;
+    ctx.save();
+    ctx.strokeStyle = chart.options.plugins?.legend?.labels?.color ?? '#888';
+    ctx.globalAlpha = 0.35;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(px, chartArea.top);
+    ctx.lineTo(px, chartArea.bottom);
+    ctx.stroke();
+    ctx.restore();
+}
+
+/**
+ * The clock at which a series' X first reaches `stopX`, read between samples;
+ * null when it never does (or has no clock). Assumes X rises along the series.
+ */
+export function clockAtX(points, stopX) {
+    if (stopX == null) return null;
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        if (!isNum(p.x) || p.x < stopX || !isNum(p.t)) continue;
+        const prev = points[i - 1];
+        if (!prev || !isNum(prev.x) || !isNum(prev.t) || p.x === prev.x || p.x === stopX) return p.t;
+        return prev.t + (p.t - prev.t) * (stopX - prev.x) / (p.x - prev.x);
+    }
+    return null;
+}
+
+/** When the last series reaches `stopX`: the stop's place on the clock. */
+export function stopClock(datasets, stopX) {
+    let at = null;
+    for (const ds of datasets) {
+        const c = clockAtX(ds._playbackFull ?? ds.data ?? [], stopX);
+        if (c != null && (at == null || c > at)) at = c;
+    }
+    return at;
 }
 
 const hasClock = (data) => data.some(p => isNum(p?.t));
@@ -153,7 +219,7 @@ export function clockExtent(datasets, clockFromX) {
 
 /**
  * The Chart.js plugins, reading `state` (a ref's current): { active, now,
- * clockFromX, onExtent }. Two, because a clip must open before every other
+ * clockFromX, stopX, onExtent }. Two, because a clip must open before every other
  * plugin draws under the datasets and close after the last draws over them:
  * `open` goes first in a chart's plugin list, `close` last, or before a
  * plugin that draws labels past the clip and gates them itself.
@@ -180,11 +246,23 @@ export function playbackPlugins(stateRef) {
             const s = st();
             for (const ds of chart.data.datasets) {
                 ds._playbackFull ??= ds.data;
+                // Before the start (a negative clock) and after the stop, the
+                // line is faded: that part of the curve is not what is being
+                // timed. The stop is where THIS series reaches it.
+                ds._playbackSegment ??= { own: ds.segment };
+                const stopT = clockAtX(ds._playbackFull, s.stopX);
+                ds.segment = (s.active && !s.clockFromX && hasClock(ds._playbackFull) && typeof ds.borderColor === 'string')
+                    ? { ...ds._playbackSegment.own, borderColor: (c) => (
+                        c.p1.raw?.t <= 0 || (stopT != null && c.p0.raw?.t >= stopT)
+                            ? withAlpha(ds.borderColor, FADED_ALPHA) : ds.borderColor) }
+                    : ds._playbackSegment.own;
                 ds.data = (s.active && !s.clockFromX && hasClock(ds._playbackFull))
                     ? sliceByClock(ds._playbackFull, s.now)
                     : ds._playbackFull;
             }
             s.extent = clockExtent(chart.data.datasets, s.clockFromX);
+            // Where the stop falls on the clock, for the scrubber's marker.
+            s.extent.stop = s.clockFromX ? s.stopX : stopClock(chart.data.datasets, s.stopX);
             s.onExtent?.(s.extent);
         },
         // Hold the axes at the whole chart's extent, so they do not grow as the
@@ -227,6 +305,12 @@ export function playbackPlugins(stateRef) {
                     ctx.globalAlpha = 1;
                 }
             }
+            // The start and the stop: faint lines where the timing begins and
+            // where the series end.
+            if (!s.clockFromX) {
+                const startX = startXOf(chart.data.datasets);
+                for (const x of [startX, s.stopX]) if (x != null) drawVLine(chart, x);
+            }
             // A dot at the head of each series: where each one is now. A series
             // whose points have run out is done, not slow: a square, labeled
             // with when it finished.
@@ -235,12 +319,19 @@ export function playbackPlugins(stateRef) {
                 if (!chart.isDatasetVisible(i) || ds.spreadOf != null || ds._spread) return;
                 const full = ds._playbackFull ?? ds.data;
                 let head;
+                const stopT = s.clockFromX ? null : clockAtX(full, s.stopX);
                 if (s.clockFromX) {
                     const y = yAtX(full, s.now);
                     if (y != null) head = { x: s.now, y };
-                } else if (hasClock(full)) {
+            } else if (hasClock(full)) {
                     const last = ds.data[ds.data.length - 1];
                     if (last && isNum(last.x) && isNum(last.y)) head = last;
+                    // Past the stop the head stays on it, finished: the line
+                    // runs on, faded, but the series' time is the stop's.
+                    if (stopT != null && s.now >= stopT) {
+                        const y = yAtX(full, s.stopX);
+                        if (y != null) head = { x: s.stopX, y };
+                    }
                 }
                 if (!head) return;
                 const yScale = scales[ds.yAxisID ?? 'y'];
@@ -251,7 +342,7 @@ export function playbackPlugins(stateRef) {
                 const r = ds.yAxisID === 'y2' ? 3.5 : 5;
                 // Done: its last clock is behind the playback clock. Not where X
                 // is the clock — those charts label their own finishes.
-                const end = s.clockFromX ? null : lastClock(full);
+                const end = s.clockFromX ? null : (stopT ?? lastClock(full));
                 const done = end != null && s.now >= end;
                 ctx.fillStyle = color;
                 ctx.beginPath();
