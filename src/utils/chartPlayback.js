@@ -318,6 +318,28 @@ export function playbackPlugins(stateRef) {
                 const startX = startXOf(chart.data.datasets);
                 for (const x of [startX, s.stopLine ? s.stopX : null]) if (x != null) drawVLine(chart, x);
             }
+            // A play symbol where each series starts (its clock reads zero): on a
+            // range axis the starts differ, and the symbol says where each one is.
+            if (!s.clockFromX) {
+                chart.data.datasets.forEach((ds, i) => {
+                    if (!chart.isDatasetVisible(i) || ds.spreadOf != null || ds._spread) return;
+                    const full = ds._playbackFull ?? ds.data;
+                    if (!hasClock(full)) return;
+                    const at = pointAtField(full, 0, 't');
+                    const yScale = scales[ds.yAxisID ?? 'y'];
+                    if (!at || !yScale || !isNum(at.x) || !isNum(at.y)) return;
+                    const px = xScale.getPixelForValue(at.x), py = yScale.getPixelForValue(at.y);
+                    if (px < chartArea.left || px > chartArea.right || py < chartArea.top || py > chartArea.bottom) return;
+                    const r = ds.yAxisID === 'y2' ? 4 : 6;
+                    ctx.fillStyle = typeof ds.borderColor === 'string' ? ds.borderColor : '#888';
+                    ctx.beginPath();
+                    ctx.moveTo(px - r * 0.7, py - r);
+                    ctx.lineTo(px + r * 1.1, py);
+                    ctx.lineTo(px - r * 0.7, py + r);
+                    ctx.closePath();
+                    ctx.fill();
+                });
+            }
             // A dot at the head of each series: where each one is now. A series
             // whose points have run out is done, not slow: a square, labeled
             // with when it finished.
