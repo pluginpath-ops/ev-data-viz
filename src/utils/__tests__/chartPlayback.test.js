@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { speedAt, positionOfSpeed, roundSpeed, formatClock, formatElapsed, sliceByClock, clockExtent, clockAtX, stopClock, startXOf } from '../chartPlayback';
+import { speedAt, positionOfSpeed, roundSpeed, formatClock, formatElapsed, sliceByClock, clockExtent, clockAtX, stopClock, startXOf, pointAtField } from '../chartPlayback';
 
 describe('speed slider', () => {
     it('is a log scale between its ends', () => {
@@ -86,5 +86,17 @@ describe('startXOf', () => {
     });
     it('is null with no clock', () => {
         expect(startXOf([{ data: [{ x: 1 }] }])).toBeNull();
+    });
+});
+
+describe('stop on a field other than X', () => {
+    // A time-axis chart: x is minutes, s is the state of charge.
+    const pts = [{ x: 0, y: 100, t: 0, s: 10 }, { x: 10, y: 80, t: 10, s: 50 }, { x: 30, y: 40, t: 30, s: 90 }];
+    it('reads where SoC reaches the stop, whatever X is', () => {
+        expect(clockAtX(pts, 70, 's')).toBe(20);
+        expect(pointAtField(pts, 70, 's')).toEqual({ x: 20, y: 60, t: 20 });
+    });
+    it('puts the stop at the last series to arrive', () => {
+        expect(stopClock([{ data: pts }, { data: [{ x: 0, t: 0, s: 10 }, { x: 40, t: 40, s: 90 }] }], 50, 's')).toBe(20);
     });
 });

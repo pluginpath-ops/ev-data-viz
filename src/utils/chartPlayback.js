@@ -140,26 +140,33 @@ function drawVLine(chart, x) {
 }
 
 /**
- * The clock at which a series' X first reaches `stopX`, read between samples;
- * null when it never does (or has no clock). Assumes X rises along the series.
+ * Where a series' `key` field (default X; Charging Curves also carries `s`, the
+ * state of charge, and `g`, the range, on each point whatever the X axis is)
+ * first reaches `stop`: { x, y, t }, read between samples. Null when it never
+ * does, or has no clock there. Assumes the field rises along the series.
  */
-export function clockAtX(points, stopX) {
-    if (stopX == null) return null;
+export function pointAtField(points, stop, key = 'x') {
+    if (stop == null) return null;
     for (let i = 0; i < points.length; i++) {
         const p = points[i];
-        if (!isNum(p.x) || p.x < stopX || !isNum(p.t)) continue;
+        if (!isNum(p[key]) || p[key] < stop || !isNum(p.t)) continue;
         const prev = points[i - 1];
-        if (!prev || !isNum(prev.x) || !isNum(prev.t) || p.x === prev.x || p.x === stopX) return p.t;
-        return prev.t + (p.t - prev.t) * (stopX - prev.x) / (p.x - prev.x);
+        if (!prev || !isNum(prev[key]) || !isNum(prev.t) || p[key] === prev[key] || p[key] === stop) return p;
+        const f = (stop - prev[key]) / (p[key] - prev[key]);
+        const lerp = (a, b) => (isNum(a) && isNum(b) ? a + (b - a) * f : a);
+        return { x: lerp(prev.x, p.x), y: lerp(prev.y, p.y), t: lerp(prev.t, p.t) };
     }
     return null;
 }
 
+/** The clock at which a series reaches `stop`; null if it never does. */
+export const clockAtX = (points, stop, key = 'x') => pointAtField(points, stop, key)?.t ?? null;
+
 /** When the last series reaches `stopX`: the stop's place on the clock. */
-export function stopClock(datasets, stopX) {
+export function stopClock(datasets, stop, key = 'x') {
     let at = null;
     for (const ds of datasets) {
-        const c = clockAtX(ds._playbackFull ?? ds.data ?? [], stopX);
+        const c = clockAtX(ds._playbackFull ?? ds.data ?? [], stop, key);
         if (c != null && (at == null || c > at)) at = c;
     }
     return at;
@@ -219,7 +226,7 @@ export function clockExtent(datasets, clockFromX) {
 
 /**
  * The Chart.js plugins, reading `state` (a ref's current): { active, now,
- * clockFromX, stopX, onExtent }. Two, because a clip must open before every other
+ * clockFromX, stopX, stopKey, stopLine, onExtent }. Two, because a clip must open before every other
  * plugin draws under the datasets and close after the last draws over them:
  * `open` goes first in a chart's plugin list, `close` last, or before a
  * plugin that draws labels past the clip and gates them itself.
@@ -250,7 +257,7 @@ export function playbackPlugins(stateRef) {
                 // line is faded: that part of the curve is not what is being
                 // timed. The stop is where THIS series reaches it.
                 ds._playbackSegment ??= { own: ds.segment };
-                const stopT = clockAtX(ds._playbackFull, s.stopX);
+                const stopT = clockAtX(ds._playbackFull, s.stopX, s.stopKey);
                 ds.segment = (s.active && !s.clockFromX && hasClock(ds._playbackFull) && typeof ds.borderColor === 'string')
                     ? { ...ds._playbackSegment.own, borderColor: (c) => (
                         c.p1.raw?.t <= 0 || (stopT != null && c.p0.raw?.t >= stopT)
@@ -262,7 +269,7 @@ export function playbackPlugins(stateRef) {
             }
             s.extent = clockExtent(chart.data.datasets, s.clockFromX);
             // Where the stop falls on the clock, for the scrubber's marker.
-            s.extent.stop = s.clockFromX ? s.stopX : stopClock(chart.data.datasets, s.stopX);
+            s.extent.stop = s.clockFromX ? s.stopX : stopClock(chart.data.datasets, s.stopX, s.stopKey);
             s.onExtent?.(s.extent);
         },
         // Hold the axes at the whole chart's extent, so they do not grow as the
@@ -309,7 +316,7 @@ export function playbackPlugins(stateRef) {
             // where the series end.
             if (!s.clockFromX) {
                 const startX = startXOf(chart.data.datasets);
-                for (const x of [startX, s.stopX]) if (x != null) drawVLine(chart, x);
+                for (const x of [startX, s.stopLine ? s.stopX : null]) if (x != null) drawVLine(chart, x);
             }
             // A dot at the head of each series: where each one is now. A series
             // whose points have run out is done, not slow: a square, labeled
@@ -319,7 +326,7 @@ export function playbackPlugins(stateRef) {
                 if (!chart.isDatasetVisible(i) || ds.spreadOf != null || ds._spread) return;
                 const full = ds._playbackFull ?? ds.data;
                 let head;
-                const stopT = s.clockFromX ? null : clockAtX(full, s.stopX);
+                const stopT = s.clockFromX ? null : clockAtX(full, s.stopX, s.stopKey);
                 if (s.clockFromX) {
                     const y = yAtX(full, s.now);
                     if (y != null) head = { x: s.now, y };
@@ -329,8 +336,8 @@ export function playbackPlugins(stateRef) {
                     // Past the stop the head stays on it, finished: the line
                     // runs on, faded, but the series' time is the stop's.
                     if (stopT != null && s.now >= stopT) {
-                        const y = yAtX(full, s.stopX);
-                        if (y != null) head = { x: s.stopX, y };
+                        const at = pointAtField(full, s.stopX, s.stopKey);
+                        if (at) head = at;
                     }
                 }
                 if (!head) return;

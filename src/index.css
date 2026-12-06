@@ -3665,6 +3665,9 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
     color: var(--color-text-primary);
     white-space: nowrap;
 }
+.playback-stop-kind {
+    width: auto;
+}
 .playback-stop-input {
     width: 5rem;
 }

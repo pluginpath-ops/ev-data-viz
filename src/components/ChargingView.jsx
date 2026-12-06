@@ -42,6 +42,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useRunSelection } from '../hooks/useRunSelection';
 import { vehicleSetKey, colorPicksSetter } from '../utils/colorPicks';
 import { convDistance } from '../utils/unitConversions';
+import { distanceLabel } from '../utils/unitConversions';
 import { chargingAxisOptions, axisForBasis, DEFAULT_RANGE_BASIS } from '../utils/chargingAxes';
 import AxisPicker from './AxisPicker';
 import ZoomHint from './ZoomHint';
@@ -793,6 +794,12 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             const clockZero = measuresFromStart ? timeOffset
                 : (alignSeries(rawData, raceThreshold)?.offset ?? rawData.find(p => p.time != null)?.time ?? 0);
             const clockOf = (d) => (d.time != null ? d.time - clockZero : null);
+            // What Stop at reads, whatever the X axis is: SoC (s) and range (g).
+            const stopRangeKey = axisForBasis('range', rangeBasis);
+            const stopFields = (d) => ({
+                s: d.soc ?? null,
+                g: convertAxisValue(scaleRange(getFieldValue(d, stopRangeKey, vehicleBattery, rateRange), stopRangeKey, rangeK), stopRangeKey),
+            });
 
             // 4. Y1 dataset
             const getY = (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.yAxis, vehicleBattery, rateRange), chartConfig.yAxis, rangeK), chartConfig.yAxis);
@@ -802,8 +809,8 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 // its test spread. An interpolated race-mode start reads n from
                 // its neighbors; a projected one has none and counts as thin.
                 .map(d => composite
-                    ? { x: getX(d), y: getY(d), t: clockOf(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
-                    : { x: getX(d), y: getY(d), t: clockOf(d) })
+                    ? { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
+                    : { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d) })
                 .filter(p => p.x != null && p.y != null);
             if (y1Points.length === 0) return [];
 
@@ -854,7 +861,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     }
                 } else {
                     edge = (key) => workingData
-                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null, t: clockOf(d) }))
+                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null, t: clockOf(d), ...stopFields(d) }))
                         .filter(p => p.x != null);
                 }
                 const lo = edge('spreadLo');
@@ -911,7 +918,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             // 5. Y2 dataset (hidden from legend; dashed line + triangle points)
             if (chartConfig.y2Axis) {
                 const y2Points = workingData
-                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, rateRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis), t: clockOf(d) }))
+                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, rateRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis), t: clockOf(d), ...stopFields(d) }))
                     .filter(p => p.x != null && p.y != null);
                 if (y2Points.length > 0) {
                     result.push({
@@ -1483,7 +1490,11 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
 
             {selectedRuns.length > 0 && (
                 <PlaybackControl playback={playback} chartRef={chartInstance}
-                    defaultStop={chartConfig.xAxis === 'soc' && !raceActive ? 80 : null}
+                    stopOptions={[
+                        { key: 's', name: 'SoC', unit: '%', xAxis: 'soc', fallback: 80 },
+                        { key: 'g', name: 'Range', unit: distanceLabel(units), xAxis: axisForBasis('range', rangeBasis), fallback: null },
+                    ]}
+                    xAxis={raceActive ? 'time' : chartConfig.xAxis}
                     startField={<>
                         <span className="text-label">Playback from</span>
                         {startField}
