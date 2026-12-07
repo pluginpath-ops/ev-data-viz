@@ -181,6 +181,24 @@ function lastClock(data) {
 }
 
 /**
+ * When the last stop marker (the square) is placed: each series that reaches
+ * `stop` is done there, one that never does is done at its own last clock.
+ * Null with no stop or no clocked series. Spread bands and hidden series have
+ * no marker and do not count.
+ */
+export function allPlacedClock(chart, stop, key = 'x') {
+    if (stop == null) return null;
+    let at = null;
+    chart.data.datasets.forEach((ds, i) => {
+        if (!chart.isDatasetVisible(i) || ds.spreadOf != null || ds._spread) return;
+        const full = ds._playbackFull ?? ds.data ?? [];
+        const c = clockAtX(full, stop, key) ?? lastClock(full);
+        if (c != null && (at == null || c > at)) at = c;
+    });
+    return at;
+}
+
+/**
  * "Done at" labels beside finished series' dots, in their colors: right of the
  * dot, or left when it would run off the plot. Labels that would overlap are
  * stepped apart vertically, in order down the chart.
@@ -270,6 +288,7 @@ export function playbackPlugins(stateRef) {
             s.extent = clockExtent(chart.data.datasets, s.clockFromX);
             // Where the stop falls on the clock, for the scrubber's marker.
             s.extent.stop = s.clockFromX ? s.stopX : stopClock(chart.data.datasets, s.stopX, s.stopKey);
+            s.extent.placed = s.clockFromX ? null : allPlacedClock(chart, s.stopX, s.stopKey);
             s.onExtent?.(s.extent);
         },
         // Hold the axes at the whole chart's extent, so they do not grow as the
