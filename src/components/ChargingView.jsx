@@ -1099,14 +1099,16 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     // The title already says "from N% SoC" when the curves are cut there.
     // Once every series has its stop marker (the square) — each at Stop at, or
     // at its own end if it never gets there — the title says what it timed,
-    // "from 8% SoC to 80% SoC after 27m", and holds that time, not the longest
-    // series' whole test.
+    // "from 8% SoC to 80% SoC", with no time: each square carries its own.
     const stampText = (now, st) => {
         if (now < 0) return `${formatElapsed(-now)} before ${raceThreshold}% SoC`;
         const stopAt = st?.extent?.placed;
         const reached = st?.stopKey !== 'x' && st?.stopX != null && stopAt != null && now >= stopAt;
-        const to = reached ? `to ${st.stopKey === 's' ? `${st.stopX}% SoC` : `${st.stopX} ${distanceLabel(units)} range`} ` : '';
-        return `${measuresFromStart ? '' : `from ${raceThreshold}% SoC `}${to}after ${formatElapsed(reached ? stopAt : now)}`;
+        if (reached) {
+            const to = st.stopKey === 's' ? `${st.stopX}% SoC` : `${st.stopX} ${distanceLabel(units)} range`;
+            return `${measuresFromStart ? '' : `from ${raceThreshold}% SoC `}to ${to}`;
+        }
+        return `${measuresFromStart ? '' : `from ${raceThreshold}% SoC `}after ${formatElapsed(now)}`;
     };
 
     const plotSubtitle = useMemo(() => {
