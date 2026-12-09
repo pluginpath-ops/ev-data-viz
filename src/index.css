@@ -1746,6 +1746,12 @@ body {
    nothing used it — 34 sites added py-1, 21 added py-0.5, and the split between
    text-sm and text-xs ran 43/35. This is the one that read tidiest, so it is
    the default and the overrides come off (#277). */
+.field-with-unit        { @apply flex items-center gap-2 min-w-0; }
+.field-pair             { @apply grid grid-cols-2 gap-2; }
+.field-with-unit > input,
+.field-with-unit > select { @apply flex-1 min-w-0; }
+.field-unit             { @apply text-xs whitespace-nowrap; font-size: var(--fs-meta, calc(var(--fs-body) * var(--fs-step))); color: var(--color-text-muted); min-width: 2.25rem; }
+
 .form-input {
     @apply px-2 py-1 text-sm;
     border-radius: var(--radius-control);
