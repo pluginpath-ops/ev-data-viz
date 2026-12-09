@@ -1,3 +1,6 @@
+import RunDriveFields, { EntryInput } from './RunDriveFields';
+import WithUnit from './WithUnit';
+import RainFields from './RainFields';
 import NewVariantButton from './NewVariantButton';
 import { ownValues } from '../utils/vehicleInheritance';
 import { useState, useMemo, useEffect, Fragment } from 'react';
@@ -487,6 +490,11 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
         startSoc: '',
         endSoc: '',
         speedMph: '',
+        avgSpeedMph: '',
+        driveTimeMin: '',
+        efficiencyMiKwh: '',
+        rain: '',
+        rainSharePct: '',
         distanceMiles: '',
         energyKwh: '',
         chargeEnergyKwh: '',
@@ -596,7 +604,7 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
         setUploadStep('file');
         setCsvData(null);
         setFieldMapping({});
-        setRunMetadata({ name: '', date: '', softwareVersion: '', conditions: '', dataFlags: ['charging'], sourcePick: NO_SOURCE_PICK, startSoc: '', endSoc: '', speedMph: '', distanceMiles: '', energyKwh: '', chargeEnergyKwh: '', temperatureF: '', speedBasis: '', preconditioned: '', chargerVoltageClass: '', chargerCurrentClass: '', altitudeFt: '', elevationGainFt: '', windSpeedMph: '', windDirectionDeg: '', sourceUrl: '' });
+        setRunMetadata({ name: '', date: '', softwareVersion: '', conditions: '', dataFlags: ['charging'], sourcePick: NO_SOURCE_PICK, startSoc: '', endSoc: '', speedMph: '', avgSpeedMph: '', driveTimeMin: '', efficiencyMiKwh: '', rain: '', rainSharePct: '', distanceMiles: '', energyKwh: '', chargeEnergyKwh: '', temperatureF: '', speedBasis: '', preconditioned: '', chargerVoltageClass: '', chargerCurrentClass: '', altitudeFt: '', elevationGainFt: '', windSpeedMph: '', windDirectionDeg: '', sourceUrl: '' });
         setUploadMode('create');
         setMergeTargetRun(null);
         setEstimations({ range: null });
@@ -871,6 +879,11 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
             startSoc: run.start_soc ?? '',
             endSoc: run.end_soc ?? '',
             speedMph: run.speed_mph ?? '',
+            avgSpeedMph: run.avg_speed_mph ?? '',
+            driveTimeMin: run.drive_time_min ?? '',
+            efficiencyMiKwh: run.efficiency_mi_kwh ?? '',
+            rain: run.rain ?? '',
+            rainSharePct: run.rain_share_pct ?? '',
             distanceMiles: run.distance_miles ?? '',
             energyKwh: run.energy_kwh ?? '',
             chargeEnergyKwh: run.charge_energy_kwh ?? '',
@@ -1479,57 +1492,34 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                     <div className="data-subpanel p-4 space-y-3">
                                         <p className="text-sm font-semibold text-secondary">Range Test Details</p>
                                         <div className="form-grid gap-3">
-                                            <input
-                                                type="number"
-                                                placeholder="Start SoC (%)"
-                                                value={runMetadata.startSoc}
-                                                onChange={(e) => setRunMetadata({...runMetadata, startSoc: e.target.value})}
-                                                className="form-input form-input"
-                                                min="0" max="100"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="End SoC (%)"
-                                                value={runMetadata.endSoc}
-                                                onChange={(e) => setRunMetadata({...runMetadata, endSoc: e.target.value})}
-                                                className="form-input form-input"
-                                                min="0" max="100"
-                                            />
+                                            <WithUnit unit="%">
+                                                <input
+                                                    type="number"
+                                                    placeholder="Start SoC"
+                                                    value={runMetadata.startSoc}
+                                                    onChange={(e) => setRunMetadata({...runMetadata, startSoc: e.target.value})}
+                                                    className="form-input form-input"
+                                                    min="0" max="100"
+                                                />
+                                            </WithUnit>
+                                            <WithUnit unit="%">
+                                                <input
+                                                    type="number"
+                                                    placeholder="End SoC"
+                                                    value={runMetadata.endSoc}
+                                                    onChange={(e) => setRunMetadata({...runMetadata, endSoc: e.target.value})}
+                                                    className="form-input form-input"
+                                                    min="0" max="100"
+                                                />
+                                            </WithUnit>
                                             {runMetadata.startSoc !== '' && runMetadata.endSoc !== '' &&
                                              parseFloat(runMetadata.startSoc) < parseFloat(runMetadata.endSoc) && (
                                                 <p className="note-panel col-span-2">
                                                     ⚠ Start SoC is lower than End SoC — for a range test the vehicle depletes, so Start should be higher (e.g. 95% → 5%). Did you swap them?
                                                 </p>
                                             )}
-                                            <input
-                                                type="number"
-                                                placeholder="Speed (mph)"
-                                                value={runMetadata.speedMph}
-                                                onChange={(e) => setRunMetadata({...runMetadata, speedMph: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Distance (miles)"
-                                                value={runMetadata.distanceMiles}
-                                                onChange={(e) => setRunMetadata({...runMetadata, distanceMiles: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Energy consumed (kWh)"
-                                                title="Energy consumed on the drive — energy out"
-                                                value={runMetadata.energyKwh}
-                                                onChange={(e) => setRunMetadata({...runMetadata, energyKwh: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Ambient temp (°F)"
-                                                value={runMetadata.temperatureF}
-                                                onChange={(e) => setRunMetadata({...runMetadata, temperatureF: e.target.value})}
-                                                className="form-input form-input"
-                                            />
+                                            <RunDriveFields form={runMetadata} setForm={setRunMetadata} units={units} />
+                                            <EntryInput kind="temperature" label="Ambient temp" field="temperatureF" form={runMetadata} setForm={setRunMetadata} units={units} dp={1} />
                                             <select
                                                 value={runMetadata.speedBasis || ''}
                                                 onChange={(e) => setRunMetadata({...runMetadata, speedBasis: e.target.value})}
@@ -1540,82 +1530,68 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                                 <option value="steady">Steady — held at setpoint</option>
                                                 <option value="mixed">Mixed cycle — average speed</option>
                                             </select>
-                                            <input
-                                                type="number"
-                                                placeholder="Test altitude (ft)"
-                                                title="Elevation the test was run at — drives air density and so aero drag. Not the same as elevation gain."
-                                                value={runMetadata.altitudeFt}
-                                                onChange={(e) => setRunMetadata({...runMetadata, altitudeFt: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Elevation gain (ft)"
-                                                title="Net climb over the route — drives the potential-energy term. Not the same as test altitude."
-                                                value={runMetadata.elevationGainFt}
-                                                onChange={(e) => setRunMetadata({...runMetadata, elevationGainFt: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Avg wind speed (mph)"
-                                                value={runMetadata.windSpeedMph}
-                                                onChange={(e) => setRunMetadata({...runMetadata, windSpeedMph: e.target.value})}
-                                                className="form-input form-input"
-                                            />
-                                            <input
-                                                type="number"
-                                                placeholder="Wind dir., one heading only"
-                                                title="Only for a test that held one heading: 0° = tailwind, 180° = headwind, 90/270° = crosswind. Leave blank for an out-and-back or a loop, whatever the wind did — the legs cancel except for a cost the wind speed alone records."
-                                                value={runMetadata.windDirectionDeg}
-                                                onChange={(e) => setRunMetadata({...runMetadata, windDirectionDeg: e.target.value})}
-                                                className="form-input form-input"
-                                                min="0" max="360"
-                                            />
+                                            <EntryInput kind="length" label="Test altitude" field="altitudeFt" form={runMetadata} setForm={setRunMetadata} units={units} dp={0} title="Elevation the test was run at — drives air density and so aero drag. Not the same as elevation gain." />
+                                            <EntryInput kind="length" label="Elevation gain" field="elevationGainFt" form={runMetadata} setForm={setRunMetadata} units={units} dp={0} title="Net climb over the route — drives the potential-energy term. Not the same as test altitude." />
+                                            <EntryInput kind="speed" label="Avg wind speed" field="windSpeedMph" form={runMetadata} setForm={setRunMetadata} units={units} dp={1} />
+                                            <WithUnit unit="°">
+                                                <input
+                                                    type="number"
+                                                    placeholder="Wind dir., one heading only"
+                                                    title="Only for a test that held one heading: 0° = tailwind, 180° = headwind, 90/270° = crosswind. Leave blank for an out-and-back or a loop, whatever the wind did — the legs cancel except for a cost the wind speed alone records."
+                                                    value={runMetadata.windDirectionDeg}
+                                                    onChange={(e) => setRunMetadata({...runMetadata, windDirectionDeg: e.target.value})}
+                                                    className="form-input form-input"
+                                                    min="0" max="360"
+                                                />
+                                            </WithUnit>
+                                            <RainFields form={runMetadata} setForm={setRunMetadata} />
                                         </div>
                                     </div>
                                 )}
                             </>
                         )}
-                        <div>
-                            <label className="flex items-center gap-2 text-sm text-secondary cursor-pointer mb-2">
-                                <input
-                                    type="checkbox"
-                                    checked={noHeaders}
-                                    onChange={e => {
-                                        setNoHeaders(e.target.checked);
-                                        setCsvData(null);
-                                        setCsvText('');
-                                        setFieldMapping({});
-                                        setUploadStep('file');
-                                    }}
-                                    className="rounded-xs"
-                                />
-                                CSV has no header row (use column numbers)
-                            </label>
-                            <div className="csv-drop-zone">
-                                <label className="cursor-pointer">
-                                    <span className="link-button font-medium">Click to upload CSV file</span>
-                                    <span className="block text-xs text-meta mt-1">Optional — attach data points to this record</span>
+                        {/* A range test is a record of figures, not a data series: no CSV. */}
+                        {!(uploadMode === 'create' && runMetadata.dataFlags.includes('range')) && (
+                            <div>
+                                <label className="flex items-center gap-2 text-sm text-secondary cursor-pointer mb-2">
                                     <input
-                                        type="file"
-                                        accept=".csv"
-                                        className="hidden"
-                                        onChange={handleFileUpload}
+                                        type="checkbox"
+                                        checked={noHeaders}
+                                        onChange={e => {
+                                            setNoHeaders(e.target.checked);
+                                            setCsvData(null);
+                                            setCsvText('');
+                                            setFieldMapping({});
+                                            setUploadStep('file');
+                                        }}
+                                        className="rounded-xs"
                                     />
+                                    CSV has no header row (use column numbers)
                                 </label>
+                                <div className="csv-drop-zone">
+                                    <label className="cursor-pointer">
+                                        <span className="link-button font-medium">Click to upload CSV file</span>
+                                        <span className="block text-xs text-meta mt-1">Optional — attach data points to this record</span>
+                                        <input
+                                            type="file"
+                                            accept=".csv"
+                                            className="hidden"
+                                            onChange={handleFileUpload}
+                                        />
+                                    </label>
+                                </div>
+                                <div className="mt-3">
+                                    <p className="text-xs text-meta mb-1">Or paste CSV text directly:</p>
+                                    <textarea
+                                        rows={4}
+                                        placeholder={"soc,chargeRate,time\n50,100,0\n80,75,15\n…"}
+                                        value={csvText}
+                                        onChange={e => handleCsvTextPaste(e.target.value)}
+                                        className="form-input form-input w-full font-mono resize-y"
+                                    />
+                                </div>
                             </div>
-                            <div className="mt-3">
-                                <p className="text-xs text-meta mb-1">Or paste CSV text directly:</p>
-                                <textarea
-                                    rows={4}
-                                    placeholder={"soc,chargeRate,time\n50,100,0\n80,75,15\n…"}
-                                    value={csvText}
-                                    onChange={e => handleCsvTextPaste(e.target.value)}
-                                    className="form-input form-input w-full font-mono resize-y"
-                                />
-                            </div>
-                        </div>
+                        )}
                         {uploadMode === 'create' && (
                             <div className="form-actions">
                                 <button
@@ -2109,57 +2085,34 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                         <div className="data-subpanel p-4 space-y-3">
                                             <p className="text-sm font-semibold text-secondary">Range Test Details</p>
                                             <div className="form-grid gap-3">
-                                                <input
-                                                    type="number"
-                                                    placeholder="Start SoC (%)"
-                                                    value={editFormData.startSoc}
-                                                    onChange={(e) => setEditFormData({...editFormData, startSoc: e.target.value})}
-                                                    className="form-input form-input"
-                                                    min="0" max="100"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="End SoC (%)"
-                                                    value={editFormData.endSoc}
-                                                    onChange={(e) => setEditFormData({...editFormData, endSoc: e.target.value})}
-                                                    className="form-input form-input"
-                                                    min="0" max="100"
-                                                />
+                                                <WithUnit unit="%">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Start SoC"
+                                                        value={editFormData.startSoc}
+                                                        onChange={(e) => setEditFormData({...editFormData, startSoc: e.target.value})}
+                                                        className="form-input form-input"
+                                                        min="0" max="100"
+                                                    />
+                                                </WithUnit>
+                                                <WithUnit unit="%">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="End SoC"
+                                                        value={editFormData.endSoc}
+                                                        onChange={(e) => setEditFormData({...editFormData, endSoc: e.target.value})}
+                                                        className="form-input form-input"
+                                                        min="0" max="100"
+                                                    />
+                                                </WithUnit>
                                                 {editFormData.startSoc !== '' && editFormData.endSoc !== '' &&
                                                  parseFloat(editFormData.startSoc) < parseFloat(editFormData.endSoc) && (
                                                     <p className="note-panel col-span-2">
                                                         ⚠ Start SoC is lower than End SoC — for a range test the vehicle depletes, so Start should be higher (e.g. 95% → 5%). Did you swap them?
                                                     </p>
                                                 )}
-                                                <input
-                                                    type="number"
-                                                    placeholder="Speed (mph)"
-                                                    value={editFormData.speedMph}
-                                                    onChange={(e) => setEditFormData({...editFormData, speedMph: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Distance (miles)"
-                                                    value={editFormData.distanceMiles}
-                                                    onChange={(e) => setEditFormData({...editFormData, distanceMiles: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Energy consumed (kWh)"
-                                                    title="Energy consumed on the drive — energy out"
-                                                    value={editFormData.energyKwh}
-                                                    onChange={(e) => setEditFormData({...editFormData, energyKwh: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Ambient temp (°F)"
-                                                    value={editFormData.temperatureF}
-                                                    onChange={(e) => setEditFormData({...editFormData, temperatureF: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
+                                                <RunDriveFields form={editFormData} setForm={setEditFormData} units={units} />
+                                                <EntryInput kind="temperature" label="Ambient temp" field="temperatureF" form={editFormData} setForm={setEditFormData} units={units} dp={1} />
                                                 <select
                                                     value={editFormData.speedBasis || ''}
                                                     onChange={(e) => setEditFormData({...editFormData, speedBasis: e.target.value})}
@@ -2170,38 +2123,21 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                                     <option value="steady">Steady — held at setpoint</option>
                                                     <option value="mixed">Mixed cycle — average speed</option>
                                                 </select>
-                                                <input
-                                                    type="number"
-                                                    placeholder="Test altitude (ft)"
-                                                    title="Elevation the test was run at — drives air density and so aero drag. Not the same as elevation gain."
-                                                    value={editFormData.altitudeFt}
-                                                    onChange={(e) => setEditFormData({...editFormData, altitudeFt: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Elevation gain (ft)"
-                                                    title="Net climb over the route — drives the potential-energy term. Not the same as test altitude."
-                                                    value={editFormData.elevationGainFt}
-                                                    onChange={(e) => setEditFormData({...editFormData, elevationGainFt: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Avg wind speed (mph)"
-                                                    value={editFormData.windSpeedMph}
-                                                    onChange={(e) => setEditFormData({...editFormData, windSpeedMph: e.target.value})}
-                                                    className="form-input form-input"
-                                                />
-                                                <input
-                                                    type="number"
-                                                    placeholder="Wind dir., one heading only"
-                                                    title="Only for a test that held one heading: 0° = tailwind, 180° = headwind, 90/270° = crosswind. Leave blank for an out-and-back or a loop, whatever the wind did — the legs cancel except for a cost the wind speed alone records."
-                                                    value={editFormData.windDirectionDeg}
-                                                    onChange={(e) => setEditFormData({...editFormData, windDirectionDeg: e.target.value})}
-                                                    className="form-input form-input"
-                                                    min="0" max="360"
-                                                />
+                                                <EntryInput kind="length" label="Test altitude" field="altitudeFt" form={editFormData} setForm={setEditFormData} units={units} dp={0} title="Elevation the test was run at — drives air density and so aero drag. Not the same as elevation gain." />
+                                                <EntryInput kind="length" label="Elevation gain" field="elevationGainFt" form={editFormData} setForm={setEditFormData} units={units} dp={0} title="Net climb over the route — drives the potential-energy term. Not the same as test altitude." />
+                                                <EntryInput kind="speed" label="Avg wind speed" field="windSpeedMph" form={editFormData} setForm={setEditFormData} units={units} dp={1} />
+                                                <WithUnit unit="°">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Wind dir., one heading only"
+                                                        title="Only for a test that held one heading: 0° = tailwind, 180° = headwind, 90/270° = crosswind. Leave blank for an out-and-back or a loop, whatever the wind did — the legs cancel except for a cost the wind speed alone records."
+                                                        value={editFormData.windDirectionDeg}
+                                                        onChange={(e) => setEditFormData({...editFormData, windDirectionDeg: e.target.value})}
+                                                        className="form-input form-input"
+                                                        min="0" max="360"
+                                                    />
+                                                </WithUnit>
+                                                <RainFields form={editFormData} setForm={setEditFormData} />
                                             </div>
                                         </div>
                                     )}

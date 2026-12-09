@@ -238,6 +238,11 @@ nothing else. **Green** is data and status, never chrome.
 | Composite range over the EPA label's highway range | **% of EPA hwy** — a reference point, not a pass mark: EPA's highway cycle averages about 48 mph | `calc.pctOfEpaHwy` in [vehicleTable.js](../src/utils/vehicleTable.js) |
 | Reported range test scaled to a new pack | **when-new range** — shown only where capacity retention is. Not "original", "nominal" or "degraded range" | `whenNewRange()` in testedRange.js |
 | Share of new-pack capacity the test delivered | **capacity retention** — shown only below 95%. Not "fade", "battery health" or "SoH" | `CAPACITY_RETENTION_SHOWN_BELOW` |
+| What a range test's cruise control was held at, vs what was driven | **set speed** (`runs.speed_mph`, shown "Speed held") vs **average speed** (`avg_speed_mph`); with **drive time** (`drive_time_min`). Sources give either or both; leave one blank to use the **computed** one (from distance), and if both are filled the entered average speed is used. Held, not yet corrected for | [runPace.js](../src/utils/runPace.js), [RunDriveFields.jsx](../src/components/RunDriveFields.jsx) |
+| An efficiency a source states, and the energy it implies | **efficiency** (`runs.efficiency_mi_kwh`, mi/kWh); energy entered wins, else energy is computed from it and distance and saved. The card's efficiency is always energy ÷ distance. A test with no energy shows an **est.** efficiency from the SoC window × the SoC window capacity | [runEfficiency.js](../src/utils/runEfficiency.js), [testedRange.js](../src/utils/testedRange.js) |
+| The run form's metric button | **entry system** — what a curator types in (miles/mph/°F/ft or km/km·h/°C/m); the form and database stay imperial | [entryUnits.js](../src/utils/entryUnits.js) |
+| Rain on a range test | **rain** (`runs.rain`: none / wet road / light / heavy; blank is dry) and **share of drive wet** (`rain_share_pct`; blank is all of it). Held, not yet corrected for | [RainFields.jsx](../src/components/RainFields.jsx) |
+| A range test's distance scaled to a full pack | **full charge range** (`fullChargeRangeMi`); only for a practical window | [testedRange.js](../src/utils/testedRange.js) |
 
 ### Vehicle figures and specs
 

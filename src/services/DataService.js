@@ -1,3 +1,4 @@
+import { energyToSave } from '../utils/runEfficiency';
 import { getSupabase } from './supabase';
 import { RETIRED_RUN_COLOR } from '../utils/colorUtils';
 import { fetchSiteSettings, updateCachedSetting, MODEL_CONSTANTS_KEY } from './siteSettings';
@@ -1603,7 +1604,8 @@ class DataService {
       end_soc:           numField(run.endSoc,          run.end_soc),
       speed_mph:         numField(run.speedMph,        run.speed_mph),
       distance_miles:    numField(run.distanceMiles,   run.distance_miles),
-      energy_kwh:        numField(run.energyKwh,       run.energy_kwh),
+      // Energy as entered, else computed from a stated efficiency and the distance.
+      energy_kwh:        energyToSave({ energyKwh: coalesce(run.energyKwh, run.energy_kwh), distanceMiles: coalesce(run.distanceMiles, run.distance_miles), efficiencyMiKwh: coalesce(run.efficiencyMiKwh, run.efficiency_mi_kwh) }),
       charge_energy_kwh: numField(run.chargeEnergyKwh, run.charge_energy_kwh),
       temperature_f:     numField(run.temperatureF,    run.temperature_f),
       altitude_ft:       numField(run.altitudeFt,       run.altitude_ft),
@@ -1611,6 +1613,13 @@ class DataService {
       avg_wind_speed_mph: numField(run.windSpeedMph,     run.avg_wind_speed_mph),
       wind_direction_deg: numField(run.windDirectionDeg, run.wind_direction_deg),
       source_url: coalesce(run.sourceUrl, run.source_url) || null,
+      // Only when recorded, so a test without them never names a column an
+      // unmigrated database lacks (migration 104).
+      ...((run.rain || null) ? { rain: (run.rain || null) } : {}),
+      ...(numField(run.rainSharePct, run.rain_share_pct) != null ? { rain_share_pct: numField(run.rainSharePct, run.rain_share_pct) } : {}),
+      ...(numField(run.avgSpeedMph,  run.avg_speed_mph)  != null ? { avg_speed_mph:  numField(run.avgSpeedMph,  run.avg_speed_mph) }  : {}),
+      ...(numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) != null ? { efficiency_mi_kwh: numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) } : {}),
+      ...(numField(run.driveTimeMin, run.drive_time_min) != null ? { drive_time_min: numField(run.driveTimeMin, run.drive_time_min) } : {}),
       // Only when recorded: a test added without it never names a column an
       // unmigrated database lacks (migration 073).
       ...(toPreconditioned(run.preconditioned) != null ? { preconditioned: toPreconditioned(run.preconditioned) } : {}),
@@ -1860,8 +1869,14 @@ class DataService {
       ...(updates.startSoc !== undefined ? { start_soc: updates.startSoc !== '' ? Number(updates.startSoc) : null } : {}),
       ...(updates.endSoc !== undefined ? { end_soc: updates.endSoc !== '' ? Number(updates.endSoc) : null } : {}),
       ...(updates.speedMph !== undefined ? { speed_mph: updates.speedMph !== '' ? Number(updates.speedMph) : null } : {}),
+      ...(updates.rain !== undefined ? { rain: updates.rain || null } : {}),
+      ...(updates.rainSharePct !== undefined ? { rain_share_pct: updates.rainSharePct !== '' ? Number(updates.rainSharePct) : null } : {}),
+      ...(updates.avgSpeedMph !== undefined ? { avg_speed_mph: updates.avgSpeedMph !== '' ? Number(updates.avgSpeedMph) : null } : {}),
+      ...(updates.driveTimeMin !== undefined ? { drive_time_min: updates.driveTimeMin !== '' ? Number(updates.driveTimeMin) : null } : {}),
       ...(updates.distanceMiles !== undefined ? { distance_miles: updates.distanceMiles !== '' ? Number(updates.distanceMiles) : null } : {}),
-      ...(updates.energyKwh !== undefined ? { energy_kwh: updates.energyKwh !== '' ? Number(updates.energyKwh) : null } : {}),
+      ...(updates.efficiencyMiKwh !== undefined ? { efficiency_mi_kwh: updates.efficiencyMiKwh !== '' ? Number(updates.efficiencyMiKwh) : null } : {}),
+      // Energy as entered, else computed from a stated efficiency and the distance.
+      ...(updates.energyKwh !== undefined ? { energy_kwh: energyToSave(updates) } : {}),
       ...(updates.chargeEnergyKwh !== undefined ? { charge_energy_kwh: updates.chargeEnergyKwh !== '' ? Number(updates.chargeEnergyKwh) : null } : {}),
       ...(updates.temperatureF !== undefined ? { temperature_f: updates.temperatureF !== '' ? Number(updates.temperatureF) : null } : {}),
       ...(updates.speedBasis !== undefined ? { speed_basis: updates.speedBasis || null } : {}),

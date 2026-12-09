@@ -360,6 +360,35 @@ export function impliedPackKwh(run) {
 }
 
 /**
+ * The distance a full pack would cover at this test's pace: distance scaled
+ * from the SoC window it used to 100%. 145 mi over 100→12% is 165 mi.
+ *
+ * Only for a test that saw the practical pack (coversPracticalPack) — the same
+ * guard as the tested range, since scaling a narrow window is a guess. Needs
+ * no energy figure, so it exists for tests that recorded none. Null otherwise.
+ */
+export function fullChargeRangeMi(run) {
+    if (!(run?.distance_miles > 0) || !coversPracticalPack(run)) return null;
+    const windowPct = socWindow(run);
+    return windowPct ? run.distance_miles * 100 / windowPct : null;
+}
+
+/**
+ * Energy a test with no energy figure probably used: the SoC window times the
+ * vehicle's capacity (`socWindowKwh`). An estimate — a pack's real capacity
+ * drifts from its rating — so it is shown marked, never stored, and never fed
+ * to a calculation. Null when there is no window or no capacity.
+ *
+ * @returns {{ kwh: number, capacityKwh: number }|null}
+ */
+export function estimatedEnergyKwh(run, vehicle) {
+    const capacityKwh = Number(vehicle?.socWindowKwh);
+    const windowPct = socWindow(run);
+    if (!(capacityKwh > 0) || !windowPct) return null;
+    return { kwh: capacityKwh * windowPct / 100, capacityKwh };
+}
+
+/**
  * A range test whose implied pack sits further than the limit from EPA tested
  * (owner, 2026-11-06), or null.
  *

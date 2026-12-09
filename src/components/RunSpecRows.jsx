@@ -1,6 +1,8 @@
 import { fmtSpeed, fmtTemp, fmtDistance, calcEff, effLabel as getEffLabel, speedBasisNote } from '../utils/unitConversions';
 import { runKindFrom } from '../utils/runUtils';
-import { packOffEpa } from '../utils/testedRange';
+import { packOffEpa, fullChargeRangeMi, estimatedEnergyKwh } from '../utils/testedRange';
+import { effectiveAvgSpeed, effectiveDriveTime, fmtMinutes } from '../utils/runPace';
+import { RAIN_LABELS, isWet } from './RainFields';
 
 /**
  * A run's numbers, grouped by what they mean rather than run together.
@@ -156,6 +158,39 @@ export default function RunSpecRows({ run, vehicle, units, socRange, fieldMeta =
         conditions.push({ key: 'wind', label: 'Wind', value: <Missing what="wind" /> });
     }
 
+    // Rain, when stated. Blank is "not recorded", taken as dry, so it is not
+    // flagged as missing.
+    if (isRange && run.rain) {
+        const wet = isWet(run.rain);
+        conditions.push({
+            key: 'rain', label: 'Rain',
+            value: run.rain === 'none' ? 'Dry'
+                : `${RAIN_LABELS[run.rain] || run.rain}${wet && run.rain_share_pct != null && run.rain_share_pct < 100 ? ` · ${Math.round(run.rain_share_pct)}% of drive` : ''}`,
+            title: wet ? 'Wet running costs range. Held for now, not yet corrected for.' : undefined,
+        });
+    }
+
+    // Set speed is in the design row; what was actually driven goes beside the
+    // wind and temperature that pulled it off the set speed.
+    const pace = isRange ? effectiveAvgSpeed(run) : null;
+    if (pace) {
+        const gap = run.speed_mph != null ? pace.value - run.speed_mph : null;
+        conditions.push({
+            key: 'avgspd', label: 'Avg speed',
+            value: fmtSpeed(pace.value, units) + (pace.computed ? ' calc.' : ''),
+            title: (pace.computed ? 'Computed from distance and drive time. ' : 'Average speed actually driven. ')
+                + (gap != null ? `${fmtSpeed(Math.abs(gap), units)} ${gap < 0 ? 'under' : 'over'} the set speed.` : ''),
+        });
+    }
+    const drive = isRange ? effectiveDriveTime(run) : null;
+    if (drive) {
+        conditions.push({
+            key: 'drvtime', label: 'Drive time',
+            value: fmtMinutes(drive.value) + (drive.computed ? ' calc.' : ''),
+            title: drive.computed ? 'Computed from distance and average speed.' : undefined,
+        });
+    }
+
     // Altitude and elevation gain are both in feet and mean different things.
     // Each said which it was with an emoji; now the cell label does it.
     if (run.altitude_ft != null) {
@@ -223,11 +258,30 @@ export default function RunSpecRows({ run, vehicle, units, socRange, fieldMeta =
                     : 'Energy out (measured at vehicle)',
             });
         }
+        const fullMi = fullChargeRangeMi(run);
+        if (fullMi != null) {
+            results.push({
+                key: 'full', label: 'Full charge range', value: fmtDistance(fullMi, units),
+                title: `Distance scaled from the ${run.start_soc} → ${run.end_soc} % this test used to a full pack.`,
+            });
+        }
         if (run.energy_kwh != null && run.distance_miles != null) {
             results.push({
                 key: 'eff', label: 'Efficiency',
                 value: `${calcEff(run.distance_miles, run.energy_kwh, 'mi_kwh', units)} ${getEffLabel('mi_kwh', units)}`,
             });
+        } else if (run.energy_kwh == null && run.distance_miles != null) {
+            // No energy recorded: estimate it from the SoC window and the
+            // vehicle's capacity, and say so.
+            const est = estimatedEnergyKwh(run, vehicle);
+            if (est) {
+                results.push({
+                    key: 'eff', label: 'Efficiency',
+                    value: `${calcEff(run.distance_miles, est.kwh, 'mi_kwh', units)} ${getEffLabel('mi_kwh', units)} est.`,
+                    tone: 'qualified',
+                    title: `No energy recorded. Estimated from the ${run.start_soc} → ${run.end_soc} % window of a ${est.capacityKwh.toFixed(1)} kWh pack.`,
+                });
+            }
         }
     } else {
         results.push({
