@@ -1,11 +1,14 @@
 import WithUnit from './WithUnit';
 
 /**
- * Rain during a range test: how hard, and how much of the drive was wet. Blank
+ * Rain during a range test: how hard (or just a wet road), and how much of the drive was wet. Blank
  * and "Dry" both mean no rain; the share blank means all of it.
  */
+export const RAIN_LABELS = { none: 'Dry', wet_road: 'Wet road', light: 'Light rain', heavy: 'Heavy rain' };
+export const isWet = (rain) => rain === 'wet_road' || rain === 'light' || rain === 'heavy';
+
 export default function RainFields({ form, setForm }) {
-    const wet = form.rain === 'light' || form.rain === 'heavy';
+    const wet = isWet(form.rain);
     return (
         <>
             <select
@@ -15,9 +18,7 @@ export default function RainFields({ form, setForm }) {
                 title="Rain costs range. Held for now, not yet corrected for."
             >
                 <option value="">Rain: not recorded</option>
-                <option value="none">Dry</option>
-                <option value="light">Light rain</option>
-                <option value="heavy">Heavy rain</option>
+                {Object.entries(RAIN_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
             <WithUnit unit="%">
                 <input

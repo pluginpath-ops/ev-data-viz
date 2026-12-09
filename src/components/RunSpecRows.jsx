@@ -2,6 +2,7 @@ import { fmtSpeed, fmtTemp, fmtDistance, calcEff, effLabel as getEffLabel, speed
 import { runKindFrom } from '../utils/runUtils';
 import { packOffEpa, fullChargeRangeMi, estimatedEnergyKwh } from '../utils/testedRange';
 import { effectiveAvgSpeed, effectiveDriveTime, fmtMinutes } from '../utils/runPace';
+import { RAIN_LABELS, isWet } from './RainFields';
 
 /**
  * A run's numbers, grouped by what they mean rather than run together.
@@ -160,12 +161,12 @@ export default function RunSpecRows({ run, vehicle, units, socRange, fieldMeta =
     // Rain, when stated. Blank is "not recorded", taken as dry, so it is not
     // flagged as missing.
     if (isRange && run.rain) {
-        const wet = run.rain === 'light' || run.rain === 'heavy';
+        const wet = isWet(run.rain);
         conditions.push({
             key: 'rain', label: 'Rain',
             value: run.rain === 'none' ? 'Dry'
-                : `${run.rain === 'light' ? 'Light' : 'Heavy'}${wet && run.rain_share_pct != null && run.rain_share_pct < 100 ? ` · ${Math.round(run.rain_share_pct)}% of drive` : ''}`,
-            title: wet ? 'Rain costs range. Held for now, not yet corrected for.' : undefined,
+                : `${RAIN_LABELS[run.rain] || run.rain}${wet && run.rain_share_pct != null && run.rain_share_pct < 100 ? ` · ${Math.round(run.rain_share_pct)}% of drive` : ''}`,
+            title: wet ? 'Wet running costs range. Held for now, not yet corrected for.' : undefined,
         });
     }
 
