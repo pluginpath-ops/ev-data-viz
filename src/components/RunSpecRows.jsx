@@ -157,6 +157,18 @@ export default function RunSpecRows({ run, vehicle, units, socRange, fieldMeta =
         conditions.push({ key: 'wind', label: 'Wind', value: <Missing what="wind" /> });
     }
 
+    // Rain, when stated. Blank is "not recorded", taken as dry, so it is not
+    // flagged as missing.
+    if (isRange && run.rain) {
+        const wet = run.rain === 'light' || run.rain === 'heavy';
+        conditions.push({
+            key: 'rain', label: 'Rain',
+            value: run.rain === 'none' ? 'Dry'
+                : `${run.rain === 'light' ? 'Light' : 'Heavy'}${wet && run.rain_share_pct != null && run.rain_share_pct < 100 ? ` · ${Math.round(run.rain_share_pct)}% of drive` : ''}`,
+            title: wet ? 'Rain costs range. Held for now, not yet corrected for.' : undefined,
+        });
+    }
+
     // Set speed is in the design row; what was actually driven goes beside the
     // wind and temperature that pulled it off the set speed.
     const pace = isRange ? effectiveAvgSpeed(run) : null;

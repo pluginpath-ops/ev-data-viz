@@ -588,6 +588,8 @@ export function AppProvider({ children }) {
                     case 'startSoc':        normalized.start_soc          = toNum(v);  break;
                     case 'endSoc':          normalized.end_soc            = toNum(v);  break;
                     case 'speedMph':        normalized.speed_mph          = toNum(v);  break;
+                    case 'rain':            normalized.rain               = v || null; break;
+                    case 'rainSharePct':    normalized.rain_share_pct     = toNum(v);  break;
                     case 'avgSpeedMph':     normalized.avg_speed_mph      = toNum(v);  break;
                     case 'driveTimeMin':    normalized.drive_time_min     = toNum(v);  break;
                     case 'distanceMiles':   normalized.distance_miles     = toNum(v);  break;

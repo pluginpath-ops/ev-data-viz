@@ -1,5 +1,6 @@
 import RunDriveFields, { EntryInput } from './RunDriveFields';
 import WithUnit from './WithUnit';
+import RainFields from './RainFields';
 import NewVariantButton from './NewVariantButton';
 import { ownValues } from '../utils/vehicleInheritance';
 import { useState, useMemo, useEffect, Fragment } from 'react';
@@ -492,6 +493,8 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
         avgSpeedMph: '',
         driveTimeMin: '',
         efficiencyMiKwh: '',
+        rain: '',
+        rainSharePct: '',
         distanceMiles: '',
         energyKwh: '',
         chargeEnergyKwh: '',
@@ -601,7 +604,7 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
         setUploadStep('file');
         setCsvData(null);
         setFieldMapping({});
-        setRunMetadata({ name: '', date: '', softwareVersion: '', conditions: '', dataFlags: ['charging'], sourcePick: NO_SOURCE_PICK, startSoc: '', endSoc: '', speedMph: '', avgSpeedMph: '', driveTimeMin: '', efficiencyMiKwh: '', distanceMiles: '', energyKwh: '', chargeEnergyKwh: '', temperatureF: '', speedBasis: '', preconditioned: '', chargerVoltageClass: '', chargerCurrentClass: '', altitudeFt: '', elevationGainFt: '', windSpeedMph: '', windDirectionDeg: '', sourceUrl: '' });
+        setRunMetadata({ name: '', date: '', softwareVersion: '', conditions: '', dataFlags: ['charging'], sourcePick: NO_SOURCE_PICK, startSoc: '', endSoc: '', speedMph: '', avgSpeedMph: '', driveTimeMin: '', efficiencyMiKwh: '', rain: '', rainSharePct: '', distanceMiles: '', energyKwh: '', chargeEnergyKwh: '', temperatureF: '', speedBasis: '', preconditioned: '', chargerVoltageClass: '', chargerCurrentClass: '', altitudeFt: '', elevationGainFt: '', windSpeedMph: '', windDirectionDeg: '', sourceUrl: '' });
         setUploadMode('create');
         setMergeTargetRun(null);
         setEstimations({ range: null });
@@ -879,6 +882,8 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
             avgSpeedMph: run.avg_speed_mph ?? '',
             driveTimeMin: run.drive_time_min ?? '',
             efficiencyMiKwh: run.efficiency_mi_kwh ?? '',
+            rain: run.rain ?? '',
+            rainSharePct: run.rain_share_pct ?? '',
             distanceMiles: run.distance_miles ?? '',
             energyKwh: run.energy_kwh ?? '',
             chargeEnergyKwh: run.charge_energy_kwh ?? '',
@@ -1539,6 +1544,7 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                                     min="0" max="360"
                                                 />
                                             </WithUnit>
+                                            <RainFields form={runMetadata} setForm={setRunMetadata} />
                                         </div>
                                     </div>
                                 )}
@@ -2131,6 +2137,7 @@ export default function RunsView({ vehicle, canCreate, canEdit, canDelete, canPu
                                                         min="0" max="360"
                                                     />
                                                 </WithUnit>
+                                                <RainFields form={editFormData} setForm={setEditFormData} />
                                             </div>
                                         </div>
                                     )}

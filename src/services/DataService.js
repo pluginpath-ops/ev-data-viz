@@ -1615,6 +1615,8 @@ class DataService {
       source_url: coalesce(run.sourceUrl, run.source_url) || null,
       // Only when recorded, so a test without them never names a column an
       // unmigrated database lacks (migration 104).
+      ...((run.rain || null) ? { rain: (run.rain || null) } : {}),
+      ...(numField(run.rainSharePct, run.rain_share_pct) != null ? { rain_share_pct: numField(run.rainSharePct, run.rain_share_pct) } : {}),
       ...(numField(run.avgSpeedMph,  run.avg_speed_mph)  != null ? { avg_speed_mph:  numField(run.avgSpeedMph,  run.avg_speed_mph) }  : {}),
       ...(numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) != null ? { efficiency_mi_kwh: numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) } : {}),
       ...(numField(run.driveTimeMin, run.drive_time_min) != null ? { drive_time_min: numField(run.driveTimeMin, run.drive_time_min) } : {}),
@@ -1867,6 +1869,8 @@ class DataService {
       ...(updates.startSoc !== undefined ? { start_soc: updates.startSoc !== '' ? Number(updates.startSoc) : null } : {}),
       ...(updates.endSoc !== undefined ? { end_soc: updates.endSoc !== '' ? Number(updates.endSoc) : null } : {}),
       ...(updates.speedMph !== undefined ? { speed_mph: updates.speedMph !== '' ? Number(updates.speedMph) : null } : {}),
+      ...(updates.rain !== undefined ? { rain: updates.rain || null } : {}),
+      ...(updates.rainSharePct !== undefined ? { rain_share_pct: updates.rainSharePct !== '' ? Number(updates.rainSharePct) : null } : {}),
       ...(updates.avgSpeedMph !== undefined ? { avg_speed_mph: updates.avgSpeedMph !== '' ? Number(updates.avgSpeedMph) : null } : {}),
       ...(updates.driveTimeMin !== undefined ? { drive_time_min: updates.driveTimeMin !== '' ? Number(updates.driveTimeMin) : null } : {}),
       ...(updates.distanceMiles !== undefined ? { distance_miles: updates.distanceMiles !== '' ? Number(updates.distanceMiles) : null } : {}),
