@@ -2,7 +2,7 @@
  * The reader's correction setting: one for the whole site.
  *
  * What to correct for (the mode, a CORRECTION_MODES key) and what to correct
- * TO (speed, temperature, altitude and accessory load, in calm air). Every chart that re-prices a
+ * TO (speed, temperature, altitude and accessory load, in calm air on a dry road). Every chart that re-prices a
  * range test and the vehicle table's composite range read this one setting, so
  * a reader who sets 65 mph at 1,000 ft sees every corrected figure on that
  * basis, and a shared link carries it.
@@ -108,7 +108,9 @@ export const accessoryText = (w) => `${Math.round(w).toLocaleString('en-US')} W`
 /** "+3.1%", "-6.0%", and "0%" for anything that rounds to nothing. */
 export const signedPct = (pct) => (Math.abs(pct) < 0.05 ? '0%' : `${pct > 0 ? '+' : '-'}${Math.abs(pct).toFixed(1)}%`);
 
-const BOX_SHORT = { speed: 'speed', altitude: 'alt.', temperature: 'temp', wind: 'wind' };
+const BOX_SHORT = { speed: 'speed', altitude: 'alt.', temperature: 'temp', wind: 'wind', rain: 'rain' };
+// The rain row's full label: "rain light 60% of drive", "wet road".
+const RAIN_BOX = { wet_road: 'wet road', light: 'rain light', heavy: 'rain heavy' };
 
 /**
  * The Correction box a range bar draws, as text, in two widths (the chart
@@ -133,6 +135,7 @@ export function correctionBoxText({ factor, rows }, units = 'imperial', tested =
             case 'speed':       return `${mark}${speed(r.from)}→${speed(r.to)} ${metric ? 'km/h' : 'mph'}`;
             case 'altitude':    return `${mark}${alt(r.from)}→${alt(r.to)} ${metric ? 'm' : 'ft'}`;
             case 'temperature': return `${mark}${temp(r.from)}→${temp(r.to)}${metric ? '°C' : '°F'}`;
+            case 'rain':        return `${RAIN_BOX[r.rain] ?? 'rain'}${r.sharePct != null && r.sharePct < 100 ? ` ${Math.round(r.sharePct)}% of drive` : ''}`;
             default:            return `wind ${mark}${speed(r.from)}→${speed(r.to)}`;
         }
     };

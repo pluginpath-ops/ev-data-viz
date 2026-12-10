@@ -2005,6 +2005,45 @@
       "note": "An EVBench modeling assumption, not a measured value for any car."
     },
     {
+      "id": "wet-road-load-ex90",
+      "claim": "On a wet track with no rain falling (a water film of 0.1–0.25 mm), a Volvo EX90's whole-car road load rose about 9–11% in coast-downs (6% at the low end, 15% at the high end) and 5–8% at constant speeds of 77–106 km/h. The two dry references differed by up to 4%.",
+      "value": {
+        "film_mm": [0.1, 0.25],
+        "coastdown_rise_pct": [9, 11],
+        "constant_speed_rise_pct": [5, 8],
+        "dry_reference_spread_pct": 4
+      },
+      "sources": [
+        {
+          "rank": "B",
+          "title": "Olzon & Sarnacki 2025, 'Measuring the Influence of Wet Pavement to Energy Consumption: Volvo EX90', Chalmers MSc thesis: §4.2 (coast-downs), Table 4.3 (constant speed), §4.4 (fit)",
+          "url": "https://odr.chalmers.se/items/aabb0e8b-e459-4971-bf3f-b896ef959537",
+          "accessed": "2026-12-10"
+        }
+      ],
+      "status": "verified",
+      "note": "Hällered proving ground, April 2025, summer tires, 15 °C; a water truck wetted the track, so no wipers or cold rain air. The fit F = 236 + 1.08v + 0.0409v² + 469·h (N; v km/h; h mm) has a water term that does not grow with speed; the authors call it not robust yet (R² 0.76). Basis for EVBench's rain knobs (RAIN_*_LOSS_PCT, #629)."
+    },
+    {
+      "id": "wet-rolling-resistance-trailer",
+      "claim": "Trailer measurements of one tire on dry and wet pavement found rolling resistance about 8–10% higher on a thin water film, largely from the water cooling the tire, and 35–65% higher on a deep film. On dense asphalt the rise saturates near 35–40% for a summer tire beyond about 0.3 mm, and film depth matters more than speed.",
+      "value": {
+        "thin_film_cr_rise_pct": [8, 10],
+        "deep_film_cr_rise_pct": [35, 65],
+        "tire_cooling_c": [6, 10]
+      },
+      "sources": [
+        {
+          "rank": "B",
+          "title": "Ejsmont, Sjögren, Świeczko-Żurek, Ronowski 2015, 'Influence of Road Wetness on Tire-Pavement Rolling Resistance', J. Civil Eng. & Arch. 9:1302–1310: Figs. 8–17",
+          "url": "http://www.hpwizard.com/rolling-resistance-vs-road-wetness.pdf",
+          "accessed": "2026-12-10"
+        }
+      ],
+      "status": "verified",
+      "note": "Figures read off the paper's plots. Rolling is about a quarter of an EV's consumption at highway speed, so a Cr rise of x% is roughly x/4% of consumption. Basis for EVBench's rain knobs (RAIN_*_LOSS_PCT, #629)."
+    },
+    {
       "id": "evbench-wind-simplified-law",
       "claim": "EVBench charges the aerodynamic share of a test in proportion to |V_rel|², the square of the air speed, where |V_rel|² = v² + w² − 2vw·cos θ. Averaged over an out-and-back (the angle θ and θ + 180°), the cos term cancels and the cost is v² + w² at any angle: 5000 against 4900 calm, at 0°, 45° and 90° alike (70 mph, 10 mph wind).",
       "value": {

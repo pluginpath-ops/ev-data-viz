@@ -4,6 +4,7 @@ import { correctRunDistance, correctionNote } from '../../utils/conditionCorrect
 import { fullPackRange } from '../../utils/fullPackRange';
 import { correctionCaption } from '../../utils/correctionSettings';
 import { sessionFor } from '../../utils/testSessions';
+import { RAIN_LABELS, isWet } from '../RainFields';
 import ShowTheMath from './ShowTheMath';
 import MathPass from './MathPass';
 
@@ -20,7 +21,7 @@ import MathPass from './MathPass';
 function RangeMathBody({ plotted, mode, target, testSessions }) {
     const options = plotted.map(p => ({
         id: p.id,
-        label: `${p.vehicleName} · ${p.name ?? `test ${p.id}`}${p.speed_mph != null ? ` · ${p.speed_mph} mph` : ''}${p.temperature_f != null ? ` · ${p.temperature_f}°F` : ''}`,
+        label: `${p.vehicleName} · ${p.name ?? `test ${p.id}`}${p.speed_mph != null ? ` · ${p.speed_mph} mph` : ''}${p.temperature_f != null ? ` · ${p.temperature_f}°F` : ''}${isWet(p.rain) ? ` · ${RAIN_LABELS[p.rain].toLowerCase()}` : ''}`,
     }));
     const buildTrace = useCallback((id) => {
         const entry = plotted.find(p => p.id === id);

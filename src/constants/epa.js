@@ -228,6 +228,23 @@ export const EPA_DEFAULTS = {
     ASSUMED_TEST_SPEED_MPH:   70,
     ASSUMED_TEST_TEMP_F:      70,
     ASSUMED_TEST_ALTITUDE_FT: 0,
+    // Rain: the range a wet test lost against a dry one, in percent, with the
+    // whole drive wet (#629). Round numbers on purpose: 3, 6, 9, one step of 3
+    // points per intensity. They are a choice made inside the measured bounds,
+    // not a fit (owner, 2026-12-10). Bounds, as range lost:
+    //   wet road (no rain falling)  2–6%
+    //   light rain                  5–9%
+    //   heavy rain                  8–13%
+    // Basis: a Chalmers MSc thesis (2025) on a Volvo EX90, whole-car road load
+    // +5–11% on a 0.1–0.25 mm water film with no rain falling; Ejsmont et al.
+    // (2015), trailer pairs of wet and dry rolling resistance; plus 0.5–1.5%
+    // for wipers and defog in falling rain. The owner's anecdote is lower:
+    // light 2–5%, heavy 5–10%. To be tuned from paired wet and dry tests
+    // (phase 2 of #629). Sources: facts.json `wet-road-load-ex90` and
+    // `wet-rolling-resistance-trailer`. How it is applied: conditionCorrection.js.
+    RAIN_WET_ROAD_LOSS_PCT: 3,
+    RAIN_LIGHT_LOSS_PCT:    6,
+    RAIN_HEAVY_LOSS_PCT:    9,
 
     // The heating and cooling a range test is assumed to have run with (#449).
     // No test records its HVAC use, so the load is a stand-in: DEFAULT_ACCESSORY_W
@@ -453,6 +470,16 @@ export const ASSUMED_TEST_CONDITIONS = {
     speedMph:     resolve('ASSUMED_TEST_SPEED_MPH',   EPA_DEFAULTS.ASSUMED_TEST_SPEED_MPH),
     temperatureF: resolve('ASSUMED_TEST_TEMP_F',      EPA_DEFAULTS.ASSUMED_TEST_TEMP_F),
     altitudeFt:   resolve('ASSUMED_TEST_ALTITUDE_FT', EPA_DEFAULTS.ASSUMED_TEST_ALTITUDE_FT),
+};
+
+/**
+ * Range lost in rain against dry, the whole drive wet, as a fraction
+ * (0.065 = 6.5%). Keyed by `runs.rain`; 'none' and blank are dry.
+ */
+export const RAIN_LOSS = {
+    wet_road: resolve('RAIN_WET_ROAD_LOSS_PCT', EPA_DEFAULTS.RAIN_WET_ROAD_LOSS_PCT) / 100,
+    light:    resolve('RAIN_LIGHT_LOSS_PCT',    EPA_DEFAULTS.RAIN_LIGHT_LOSS_PCT) / 100,
+    heavy:    resolve('RAIN_HEAVY_LOSS_PCT',    EPA_DEFAULTS.RAIN_HEAVY_LOSS_PCT) / 100,
 };
 
 /** The heating and cooling a range test is assumed to have run with (#449). */

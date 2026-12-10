@@ -92,6 +92,6 @@ describe('correctionCaption', () => {
         const { correctionCaption } = await import('../correctionSettings');
         expect(correctionCaption('none')).toBe('no correction');
         expect(correctionCaption('aero_wind', { speedMph: 65, temperatureF: 70, altitudeFt: 1000 }))
-            .toBe('corrected for speed, altitude, temp & wind to 65 mph · 70°F · 1,000 ft');
+            .toBe('corrected for speed, altitude, temp, wind & rain to 65 mph · 70°F · 1,000 ft');
     });
 });

@@ -12,7 +12,7 @@ import { DEFAULT_ACCESSORY_W } from '../constants/epa';
 
 /**
  * What corrected figures are corrected TO: speed, temperature, altitude and
- * accessory load, in calm air (correctionSettings.js). One component for the
+ * accessory load, in calm air on a dry road (correctionSettings.js). One component for the
  * charts' sidebar (CorrectionControl) and the vehicle table's Assumptions menu,
  * so the two cannot drift into offering different conditions for the same
  * setting.
@@ -47,9 +47,9 @@ const ROWS = [
     { key: 'accessoryW',   label: 'Accessory', text: accessoryText },
 ];
 
-const ABOUT = 'The conditions every corrected range and efficiency figure is moved to, in calm air — the same setting on every chart and the vehicle table. '
+const ABOUT = 'The conditions every corrected range and efficiency figure is moved to, in calm air on a dry road — the same setting on every chart and the vehicle table. '
     + 'Temperature corrects for air density and for the heating or cooling a test is assumed to have used — no test records it, so it is a rough estimate, and roughest below freezing. Tests outside the composite temperature band are left out of composites. '
-    + 'A test that leaves its speed, temperature or altitude blank is corrected from assumed test conditions (an Admin setting), and its note says so; a blank wind is calm air.';
+    + 'A test that leaves its speed, temperature or altitude blank is corrected from assumed test conditions (an Admin setting), and its note says so; a blank wind is calm air, and a blank rain a dry road.';
 
 const ACCESSORY_ABOUT = 'Accessory Load: everything the car draws that is not traction: heating, cooling, battery conditioning, lighting. No test records it, so this is a rough estimate, '
     + 'and the same line is assumed for every car — a heat pump draws roughly half a resistive heater. '

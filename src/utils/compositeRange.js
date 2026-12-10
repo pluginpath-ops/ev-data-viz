@@ -5,7 +5,7 @@
  * testedRange.js reports ONE test with its conditions and refuses to compare
  * it to EPA, because a 75 mph winter test and a 65 mph summer one are not the
  * same measurement. This is the figure that earns the comparison: every test
- * re-priced to the same speed, altitude, temperature and calm air
+ * re-priced to the same speed, altitude, temperature, calm air and a dry road
  * (conditionCorrection.js), so what is left is about the car.
  *
  * Like the composite curve (#313) it is a mean, quoted with its conditions and
@@ -30,7 +30,7 @@
  *
  * A blank altitude is corrected from the assumed test conditions
  * (ASSUMED_TEST_CONDITIONS), which is correctionFactor's rule; a blank wind is
- * calm air. A blank speed or temperature leaves the test out instead, above:
+ * calm air, and a blank rain a dry road. A blank speed or temperature leaves the test out instead, above:
  * an assumed value cannot be checked against the gap or the band. It always
  * corrects for everything the model can (mode 'aero_wind'), whatever the
  * charts' mode: an uncorrected mean of tests at different conditions is the
@@ -44,7 +44,7 @@
  *
  * Pure module — no React, no database.
  */
-import { correctionFactor, runConditions } from './conditionCorrection';
+import { correctionFactor, runConditions, CORRECTION_MODES } from './conditionCorrection';
 import { countedRangeTests, rangeCoverageOk, spreadEfficiency } from './rangeTestSpread';
 import { socWindow } from './testedRange';
 import { isCompositeRun } from './runUtils';
@@ -99,7 +99,7 @@ export function compositeRange(vehicle, {
     trace = null,
 } = {}) {
     const counted = countedRangeTests(vehicle).filter(r => !isCompositeRun(r) && r.distance_miles > 0);
-    trace?.note(`${counted.length} counted range test${counted.length === 1 ? '' : 's'}; each is corrected for everything the model can (mode "Speed, altitude, temp & wind") to ${target.speedMph} mph, whatever the charts' mode`);
+    trace?.note(`${counted.length} counted range test${counted.length === 1 ? '' : 's'}; each is corrected for everything the model can (mode "${CORRECTION_MODES.find(m => m.key === 'aero_wind').label}") to ${target.speedMph} mph, whatever the charts' mode`);
     if (!counted.length) return null;
 
     const tests = [];
