@@ -320,6 +320,13 @@ describe('correctionBoxText', () => {
         expect(t.compact.rows.map(r => r.label)).toEqual(['Tested', 'speed', 'alt.', 'temp', 'wind']);
     });
 
+    it('never writes -0: a test just below sea level reads 0→0 ft', () => {
+        const below = correctionBreakdown({ speedMph: 70, altitudeFt: -0.4, temperatureF: 70 }, { mode: 'aero' });
+        expect(correctionBoxText(below, 'imperial').full.rows.map(r => r.label)).toContain('0→0 ft');
+        const cold = correctionBreakdown({ speedMph: 70, altitudeFt: 0, temperatureF: 31.9 }, { mode: 'aero' });
+        expect(correctionBoxText(cold, 'metric').full.rows.map(r => r.label)).toContain('0→21°C');
+    });
+
     it('shows nothing as 0% and a net with a sign', () => {
         const t = correctionBoxText(b, 'imperial');
         expect(t.full.rows[0].pct).toBe('0%');

@@ -99,10 +99,14 @@ export function encodeCorrection({ mode, target } = {}) {
     return out;
 }
 
+// Rounds to a whole number, never -0: Math.round(-0.3) is -0, which prints "-0"
+// (a test a few inches below sea level read "−0→0 ft").
+const whole = (x) => Math.round(x) + 0;
+
 // The target is held in mph, °F and ft, and shown in the reader's units.
-export const speedText = (mph, units) => `${Math.round(convValue(mph, 'speed', units))} ${units === 'metric' ? 'km/h' : 'mph'}`;
-export const tempText = (f, units) => (units === 'metric' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${f}°F`);
-export const altitudeText = (ft, units) => `${Math.round(convValue(ft, 'feet', units)).toLocaleString('en-US')} ${units === 'metric' ? 'm' : 'ft'}`;
+export const speedText = (mph, units) => `${whole(convValue(mph, 'speed', units))} ${units === 'metric' ? 'km/h' : 'mph'}`;
+export const tempText = (f, units) => (units === 'metric' ? `${whole((f - 32) * 5 / 9)}°C` : `${f}°F`);
+export const altitudeText = (ft, units) => `${whole(convValue(ft, 'feet', units)).toLocaleString('en-US')} ${units === 'metric' ? 'm' : 'ft'}`;
 export const accessoryText = (w) => `${Math.round(w).toLocaleString('en-US')} W`;
 
 /** "+3.1%", "-6.0%", and "0%" for anything that rounds to nothing. */
@@ -124,9 +128,9 @@ const BOX_SHORT = { speed: 'speed', altitude: 'alt.', temperature: 'temp', wind:
  */
 export function correctionBoxText({ factor, rows }, units = 'imperial', tested = null) {
     const metric = units === 'metric';
-    const speed = mph => Math.round(convValue(mph, 'speed', units));
-    const temp  = f => (metric ? Math.round((f - 32) * 5 / 9) : Math.round(f));
-    const alt   = ft => Math.round(convValue(ft, 'feet', units)).toLocaleString('en-US');
+    const speed = mph => whole(convValue(mph, 'speed', units));
+    const temp  = f => whole(metric ? (f - 32) * 5 / 9 : f);
+    const alt   = ft => whole(convValue(ft, 'feet', units)).toLocaleString('en-US');
     const fullLabel = (r) => {
         const mark = r.assumed ? '~' : '';
         switch (r.axis) {
