@@ -70,7 +70,7 @@
  * wipers weigh more per mile; it applies there too.
  *
  * Basis, bounds and sources at RAIN_WET_ROAD_LOSS_PCT in constants/epa.js.
- * Provisional, to be tuned from paired wet and dry tests (#629).
+ * Round numbers (3, 6, 9%), to be tuned from paired wet and dry tests (#629).
  *
  * ── What this does NOT do ────────────────────────────────────────────────────
  *
@@ -391,7 +391,7 @@ export function correctionFactor(conditions, {
                 p: val(wetShare(conditions), null, conditions.rainSharePct != null && conditions.rainSharePct !== '' ? 'data' : 'setting'),
             },
             result: rainFactor,
-            note: `${conditions.rain.replace('_', ' ')}; ℓ is range lost with the whole drive wet, p the share that was (blank = all); the target is dry. Provisional, not yet fitted to tests`,
+            note: `${conditions.rain.replace('_', ' ')}; ℓ is range lost with the whole drive wet, p the share that was (blank = all); the target is dry. Round numbers (3, 6, 9%), not yet fitted to tests`,
         });
         factor *= rainFactor;
         applied.push('rain');

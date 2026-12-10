@@ -229,8 +229,9 @@ export const EPA_DEFAULTS = {
     ASSUMED_TEST_TEMP_F:      70,
     ASSUMED_TEST_ALTITUDE_FT: 0,
     // Rain: the range a wet test lost against a dry one, in percent, with the
-    // whole drive wet (#629). PROVISIONAL: the owner is still choosing; these
-    // are the measured central values. Bounds, as range lost:
+    // whole drive wet (#629). Round numbers on purpose: 3, 6, 9, one step of 3
+    // points per intensity. They are a choice made inside the measured bounds,
+    // not a fit (owner, 2026-12-10). Bounds, as range lost:
     //   wet road (no rain falling)  2–6%
     //   light rain                  5–9%
     //   heavy rain                  8–13%
@@ -241,9 +242,9 @@ export const EPA_DEFAULTS = {
     // light 2–5%, heavy 5–10%. To be tuned from paired wet and dry tests
     // (phase 2 of #629). Sources: facts.json `wet-road-load-ex90` and
     // `wet-rolling-resistance-trailer`. How it is applied: conditionCorrection.js.
-    RAIN_WET_ROAD_LOSS_PCT: 3.4,
-    RAIN_LIGHT_LOSS_PCT:    6.5,
-    RAIN_HEAVY_LOSS_PCT:    10.7,
+    RAIN_WET_ROAD_LOSS_PCT: 3,
+    RAIN_LIGHT_LOSS_PCT:    6,
+    RAIN_HEAVY_LOSS_PCT:    9,
 
     // The heating and cooling a range test is assumed to have run with (#449).
     // No test records its HVAC use, so the load is a stand-in: DEFAULT_ACCESSORY_W
