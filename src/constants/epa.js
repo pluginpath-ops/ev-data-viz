@@ -288,7 +288,7 @@ export const EPA_DEFAULTS = {
     // Which range tests the composite range (utils/compositeRange.js) takes.
     // Temperature is corrected for air density and for the assumed heating and
     // cooling load (ACCESSORY_*), so the band can be wide. Its edges still
-    // matter: below freezing the error in that load (battery conditioning, cold
+    // matter: below freezing the error in that load (battery warming, cold
     // tires, heat pump against resistive heater) is comparable to the effect
     // itself, and hot-soak A/C pull-down is not in the line either. The owner
     // chose [0, 100] on 2026-10-25 knowing that. Speed is corrected fully,

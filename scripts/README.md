@@ -157,3 +157,8 @@ say "fuel cell"). Every download is checked for a `%PDF` marker, and one that is
 not is deleted and reported so it can be added there.
 
 The PDFs are EPA's and are not committed; `LocalDev/` is git-ignored.
+
+## `cutout/` — background removal for size photos
+
+Cuts the background off front / side / rear vehicle photos (macOS, Apple Vision). Automatic for new files in
+`LocalDev/curation/photos/` via a hook; `cutout/cutout.sh scan` by hand. See [docs/cutout-pipeline.md](../docs/cutout-pipeline.md).
