@@ -65,6 +65,18 @@ describe('matching', () => {
         expect(searchMatches(fleet[2], '2025')).toBe(true);    // 2024-2026
         expect(searchMatches(fleet[1], '2025')).toBe(false);
     });
+
+    it('matches each word on its own, in any order', () => {
+        const r1t = { id: 9, name: 'R1T Dual Large', make: 'Rivian', model: 'R1T', year: '2022-2024' };
+        expect(searchMatches(r1t, 'R1T 2023')).toBe(true);
+        expect(searchMatches(r1t, '2024 rivian large')).toBe(true);
+        expect(searchMatches(r1t, 'R1T 2025')).toBe(false);
+        expect(ids(setSearch(EMPTY_VEHICLE_FILTERS, 'suv 2025'))).toEqual([1, 3]);
+    });
+
+    it('does not search spec fields', () => {
+        expect(ids(setSearch(EMPTY_VEHICLE_FILTERS, 'rwd'))).toEqual([]);
+    });
 });
 
 describe('counts', () => {
@@ -147,6 +159,21 @@ describe('the Curation facet', () => {
         expect(cids(inc('variant'))).toEqual([3]);
         expect(cids(inc('has-variants'))).toEqual([1]);
         expect(cids(inc('origin'))).toEqual([1]);   // has variants and no source of its own
+    });
+
+    it('asks for size photos and the four key specs', () => {
+        const sfleet = [
+            { id: 1, size_photos: { side: {}, front: {} }, specs: { dimensions: { length_in: 200, width_in: 80, height_in: 70, wheelbase_in: 120 } } },
+            { id: 2, size_photos: {}, specs: { dimensions: { length_in: 200, width_in: 80, height_in: 70 } } },
+            { id: 3, specs: { dimensions: { length_in: 200, width_in: 80, height_in: 70, wheelbase_in: 120 } } },
+        ];
+        const sctx = vehicleFilterContext(sfleet, {}, { curator: true });
+        const sids = (...keys) => filterVehicles(sfleet, inc(...keys), sctx).map(v => v.id);
+        expect(sids('side-photo')).toEqual([1]);
+        expect(sids('front-photo')).toEqual([1]);
+        expect(sids('rear-photo')).toEqual([]);
+        expect(sids('key-specs')).toEqual([1, 3]);   // 2 has no wheelbase
+        expect(filterVehicles(sfleet, toggleExclude(EMPTY_VEHICLE_FILTERS, 'curation', 'key-specs'), sctx).map(v => v.id)).toEqual([2]);
     });
 
     it('offers every check, even one no vehicle passes', () => {

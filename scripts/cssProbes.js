@@ -64,6 +64,15 @@ const MIN_DECLS = 3;
  */
 export const CONSTRUCTED = {
     'nav-menu-main': 'NavMenu builds `nav-menu-${level}`.',
+    'size-mark--bumper': 'MarkLine builds `size-mark--${kind}` — a mark is a bumper, axle, ground or roof.',
+    'size-mark--axle':   'MarkLine builds `size-mark--${kind}`.',
+    'size-mark--ground': 'MarkLine builds `size-mark--${kind}`.',
+    'size-mark--roof':   'MarkLine builds `size-mark--${kind}`.',
+    'size-mark--underbody': 'MarkLine builds `size-mark--${kind}`.',
+    'size-mark--mirror': 'MarkLine builds `size-mark--${kind}`.',
+    'size-mark--track':  'MarkLine builds `size-mark--${kind}`.',
+    'is-x':          'SizePhotoEditor builds the loupe\'s `is-${loupe.axis}` (useMarkDrag: x, y or xy).',
+    'is-y':          'SizePhotoEditor builds the loupe\'s `is-${loupe.axis}`.',
     'nav-menu-sub':  'NavMenu builds `nav-menu-${level}`.',
     'is-prose':      'RunSpecRows builds `is-${cell.tone}`.',
     'is-charging':   'RunKindBadge builds `run-kind is-${flag.key}` — a test is charging or range.',

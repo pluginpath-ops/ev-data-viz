@@ -62,15 +62,15 @@ export const CHART_HELP_DEFAULTS = {
             'C-rate — charge power ÷ battery size (kW ÷ kWh); ~1C ≈ adding a full pack in an hour, regardless of car size.\n' +
             'Range Rate — miles of range gained per minute (or per hour).\n' +
             'SoC Rate — percent of the battery added per minute.\n' +
-            'Range Added — change since the start of the plotted window. A composite curve is rebuilt from the tests that reach its start — race mode’s start SoC, or otherwise as far back as two of its tests reach. Its test spread there is built from those tests as drawn, and starts off: it is rougher than the charge-rate spread.\n' +
-            'Range – EPA vs Range – Tested — EPA-rated range projected from SoC, vs the range actually logged in the test.',
+            'Range Added — change since one start SoC shared by every curve (by default the lowest SoC every selected curve reaches; set it beside the axes). A test that began above the start is projected back to it; a composite curve is rebuilt from the tests that reach it, and the rest are named. Its test spread there is built from those tests as drawn, and starts off: it is rougher than the charge-rate spread.\n' +
+            'EPA Range vs Tested Range — EPA-rated range projected from SoC, vs the range actually logged in the test.',
         math_approach:
             'Mostly the raw measured points drawn as-is — no smoothing or curve-fitting. ' +
             'The computed fields are simple arithmetic: C-rate = charge kW ÷ battery kWh; ' +
             'range rate = (rated miles ÷ battery kWh) × charge kW ÷ 60 per minute, or without ' +
             'the ÷ 60 per hour; SoC rate = charge kW ÷ battery kWh × 100 ÷ 60; EPA range = ' +
-            '(SoC ÷ 100) × the car’s rated miles; the “added” fields subtract the first ' +
-            'reading in view. The optional range backfill matches each SoC to the range ' +
+            '(SoC ÷ 100) × the car’s rated miles; the “added” fields subtract the reading ' +
+            'at the start SoC. The optional range backfill matches each SoC to the range ' +
             'from the vehicle’s range test by linear interpolation.',
     },
 
@@ -189,11 +189,12 @@ export const CHART_HELP_DEFAULTS = {
             'directly (distance ÷ energy) or estimated from the SoC drop × battery size. ' +
             'You set the trip: total distance, travel speed, miles between charging stops ' +
             '(or a target charge time), start/min SoC, and a per-stop overhead. A dashed ' +
-            'gray “ICE Reference” line models a gas car for comparison.',
+            'gray line models a gas car for comparison: the car picked in the sidebar, the same one ' +
+            'Cost & Time uses, labeled with its name (“Your gas car” until you pick or name one).',
         how_to_read:
             'Read it as a race against the clock (and against gas). The default view plots ' +
             'distance covered vs elapsed time; flat steps are charging stops, and each ' +
-            'car’s total trip time — and how it compares to ICE — is labeled at the ' +
+            'car’s total trip time — and how it compares to the gas car — is labeled at the ' +
             'finish. You can also chart cumulative charge time or per-car SoC “lanes”; the ' +
             'Trip Optimizer tab searches travel speed and stop plan for the sweet spot. Because ' +
             'charging follows each car’s actual curve, a faster-charging car can win a long ' +
@@ -203,8 +204,12 @@ export const CHART_HELP_DEFAULTS = {
             'SoC — battery %.\n' +
             'mi/kWh — driving efficiency.\n' +
             'Leg / distance between charges — how far you drive before each stop.\n' +
-            'Overhead — fixed minutes added per stop (park, plug in, break).\n' +
-            'ICE Reference — a gas car driving 3-hour legs with the same per-stop overhead.\n' +
+            'Overhead — the extra minutes off the route for each charging stop (park, plug in, break). ' +
+            'A gas stop has none: its fill-up minutes are already its whole time off the route.\n' +
+            'The gas car — the one picked under Gas comparison vehicle, set once for here and Cost & Time. ' +
+            'It stops when its tank runs down to the fill-up level, and each stop takes the fill-up’s ' +
+            'minutes, the total time off the route with nothing added. This chart times it; it ' +
+            'prices no fuel.\n' +
             'Charge stop — modeled from the real charging curve between your start and minimum SoC.',
         math_approach:
             'For each car it steps through drive legs and charge stops: a leg drains the ' +
@@ -212,7 +217,9 @@ export const CHART_HELP_DEFAULTS = {
             'measured charging curve for the set time (or until there’s enough range for ' +
             'the next leg). Efficiency is scaled for travel speed (faster = less ' +
             'efficient). Trip time = driving time + charging time + per-stop overhead. The ' +
-            'ICE line drives fixed 3-hour legs with the same overhead. It’s a model — real ' +
+            'gas car line drives its tank down to the fill-up level at its highway mpg (cut for ' +
+            'cold when the trip is corrected to a temperature under 75°F), then stops for its ' +
+            'fill-up minutes (the total time off the route). It’s a model — real ' +
             'charger availability, weather and traffic will vary.',
     },
 
@@ -261,8 +268,8 @@ export const CHART_HELP_DEFAULTS = {
             'Prices the week you set on Your Driving (or in the sidebar) for each selected ' +
             'vehicle, and the same week in your gas car. Highway miles are priced from ' +
             'EVBench’s range tests, corrected to your speed, season and elevation; city ' +
-            'miles from the EPA highway figure, corrected the same way. A car with no ' +
-            'range test is priced from EPA for both, and says so. Fast-stop minutes come ' +
+            'miles from the EPA city figure, corrected for season and elevation. A car ' +
+            'with no range test is priced from EPA for both, and says so. Fast-stop minutes come ' +
             'from the car’s own charging curve where EVBench has one.',
         how_to_read:
             'Each card gives a car’s two answers against your gas car: what it saves (or ' +
@@ -270,7 +277,7 @@ export const CHART_HELP_DEFAULTS = {
             'home charging (solid) and fast charging (striped) per car beside the gas bill; the second sets fast-charging ' +
             'minutes against fill-up minutes. Months are for the season shown; the card’s ' +
             'year line blends winter months with summer ones. Winter is a floor: denser air ' +
-            'and cabin heat are priced, battery warming and cold tires are not. The gas car ' +
+            'and cabin heat are priced, battery warming as a guess, cold tires not. The gas car ' +
             'loses mpg in the cold too: about 15% city and 7% highway at 20°F, none from 75°F up.',
         key_terms:
             'Fast stop — a stop on the route, when a day runs short of home charging.\n' +
@@ -279,8 +286,9 @@ export const CHART_HELP_DEFAULTS = {
             'Keep battery above — the floor the whole day stays over.\n' +
             'Planned fast charge — a day you fast charge anyway, topping up to the cap.',
         math_approach:
-            'The week is simulated hour by hour, three times over so Monday starts from a ' +
-            'settled battery, and the third week is reported. Home charging is the lesser ' +
+            'The week is simulated hour by hour from Monday morning at your Charge to, and must ' +
+            'end there: where the nights can’t bring the battery back, the week’s last fast stop ' +
+            'charges further, so no week hides the charging it would need. Home charging is the lesser ' +
             'of your charger and the car’s onboard charger, through the window you plug in, ' +
             'with charger losses. A stop’s minutes are the curve’s, plus the detour and the ' +
             'time to start and pay; fast energy is bought with its charging loss. A month is ' +
@@ -291,27 +299,33 @@ export const CHART_HELP_DEFAULTS = {
         title: 'About the Weekly Charging Plan',
         data_source:
             'One selected vehicle through the week you set on Your Driving (or in the ' +
-            'sidebar), priced the same way as Compare: highway miles from EVBench’s ' +
-            'range tests, city miles from the EPA highway figure, both corrected to your ' +
-            'speed, season and elevation; fast-stop minutes from the car’s own charging ' +
+            'sidebar), priced the same way as Monthly Cost & Time: highway miles from EVBench’s ' +
+            'range tests, city miles from the EPA city figure, both corrected to your ' +
+            'season and elevation (range tests to your speed too); fast-stop minutes from the car’s own charging ' +
             'curve where EVBench has one.',
         how_to_read:
-            'Pick the chart above it. "Day by day" goes in time order. Each day’s gray bar ' +
+            'Pick the chart above it. "Daily consumption and charging", the first, draws each day ' +
+            'from zero: charge in above (fast stops striped, a planned fast charge solid, home in the ' +
+            'car’s color), driving below; beneath it, the battery’s level hour by hour across the same ' +
+            'days, your plug-in windows shaded. "Daily SoC and charging" goes in time order. Each day’s gray bar ' +
             'is the day out, from that morning’s battery (the tick) to where the car ' +
             'gets home. A fast stop on the route sits inside it, striped orange, at the ' +
             'levels it charged between; a planned fast charge is solid orange. The bar in ' +
             'the car’s color is the night at home, up to the next morning, where a dashed ' +
             'line hands over to the next day. The gray bar is how far the battery fell, so ' +
-            'a day with a stop used more than it shows; hover a day for both. "Charge in and ' +
-            'used" draws the same figures from zero: charge in above, driving below.\n' +
-            '"The week as a line" is range left, in miles on the left and the battery’s percent on the ' +
+            'a day with a stop used more than it shows; hover a day for both. The dashed tick on ' +
+            'a night’s bar is the most that night could have added, with your charger at full power for the whole ' +
+            'plug-in window: the gap above the bar is the charger’s margin, and no gap means the window cut the ' +
+            'night short. A tick above the top of the chart sits on its edge with an arrow.\n' +
+            '"State of charge (line chart)" is range left, in miles on the left and the battery’s percent on the ' +
             'right, from Monday midnight to Sunday night. It falls as you drive and climbs ' +
             'at home overnight. Each orange band is a fast stop, labeled with its minutes ' +
             '(detour and time to start and pay in); a lighter one is a planned fast charge. ' +
-            'The dashed lines at 10% and 80% mark the everyday range. Under the chart, ' +
+            'The dashed lines at 10% and 80% mark the everyday range. The gray shading is your plug-in ' +
+            'window each night; where the line has leveled off, the darker end of the shading is time to spare. Under the chart, ' +
             'the week as a table, a column a day: the fast-charging rows (stops, time, ' +
             'cost) are outlined in orange, and "Ready at" gives the time the night filled ' +
-            'the battery, or the end of your plug-in window when it ran out. Compare with the other ' +
+            'the battery, or the end of your plug-in window when it ran out. "Spare plug-in time" is the window left after that, "None" when it ran out. Compare with the other ' +
             'season or another home charger in a second chart below, and open your gas ' +
             'car’s week to see its fill-ups.',
         key_terms:
@@ -320,39 +334,47 @@ export const CHART_HELP_DEFAULTS = {
             'Home adds — what the night’s window put back, through your charger and the car’s onboard charger.\n' +
             'Ready at — where the battery stands when the next day starts.',
         math_approach:
-            'Three weeks are simulated and the third shown, so Monday starts from what ' +
-            'Sunday night left. Long days drive 7 am to 6 pm, ordinary days an hour each ' +
+            'The week starts Monday morning at your Charge to (100% before a Long Monday) and must ' +
+            'end there; where the nights can’t bring it back, the week’s last fast stop charges ' +
+            'further, else a stop is added. Long days drive 7 am to 6 pm, ordinary days an hour each ' +
             'way. A stop is made at “stop to charge by” (later, when the day starts below ' +
             'it) and adds enough to finish the day above “keep battery above”. Range in ' +
             'miles is the week’s miles per percent of battery, detours in.',
     },
 
     drivecharger: {
-        title: 'About Home Charger',
+        title: 'About Charging Speeds',
         data_source:
             'The week you set on Your Driving, priced for each selected vehicle at every ' +
             'home charger level, everything else as you set it. Priced the same way as ' +
-            'the Compare sub-tab.',
+            'the Monthly Cost & Time sub-tab.',
         how_to_read:
-            'Each column is what a car costs a month with that charger at home (the week × 52 ÷ 12, as on Compare): home ' +
+            'The Cost chart: each column is what a car costs a month with that charger at home (the week × 52 ÷ 12, as on Monthly Cost & Time): home ' +
             'charging underneath in its color, fast charging on top striped in it over a muted ' +
             'shade, the total over it, and the home figure on the home part when there is fast charging too. The faster the charger, the more the night ' +
-            'covers and the smaller the fast part. The table has a column a charger and, ' +
+            'covers and the smaller the fast part. The Time chart switches the same figures to minutes: one column a car, ' +
+            'its fast charging per month at each charger (home charging is overnight, so it is not counted). The table has a column a charger and, ' +
             'for each car, its minutes of fast charging and its home, fast and total cost ' +
             'per month. The bold orange cell is “enough from here”: the smallest charger past ' +
             'which a bigger one saves less than five minutes a week (about 20 a month). A ^ means the car’s own ' +
-            'onboard charger, not the wall, sets the pace, so a bigger charger buys nothing.',
+            'onboard charger, not the wall, sets the pace, so a bigger charger buys nothing. ' +
+            'The dashed line over a column is the most home charging could cost that month, a ceiling the home part never passes. A ceiling above the top of the chart ' +
+            'sits on its edge with an arrow, and does not stretch the scale; hover a column for its figure.',
         key_terms:
             'Home charger — 120 V on a wall outlet, or 240 V at the amps the circuit allows.\n' +
             'Onboard charger — the car’s own AC charger; it limits how fast any home charger can fill it.\n' +
+            'Most it could cost at home — the charger (or the onboard charger, if lower) at full power the whole time you are plugged in, every night, at your home price.\n' +
             'Enough from here — where a bigger charger stops making a difference you would notice.',
         math_approach:
             'Power at home is the lesser of volts × amps and the car’s onboard charger ' +
             '(11.5 kW assumed when the spec is blank), with charger losses: at 240 V the car’s ' +
             'own EPA certification figure where it has one, else the site-wide one; on a 120 V ' +
-            'outlet that scaled down to 80% for a car at the site-wide figure. Each level runs ' +
-            'the whole week simulation again. Winter below 40°F, parked outside, costs more than ' +
-            'shown: the car warms its battery before it charges, which is not priced.',
+            'outlet less, since the car’s fixed draw is a larger share of a slow charge. Each level runs ' +
+            'the whole week simulation again. Below 40°F, parked outside, the car warms its battery ' +
+            'first each night it charges (a guess, by pack size and degrees below 40°F). That comes ' +
+            'out of the night’s plug-in time, so on a slow charger it leaves less for the battery, ' +
+            'and home charging never costs more than the charger can deliver. A day’s first fast ' +
+            'charge pays for warming too, at the fast price.',
     },
 
     perfcompare: {
@@ -424,7 +446,7 @@ export const CHART_HELP_DEFAULTS = {
             'order columns from the Columns menu. Bars appear only where more or less is ' +
             'plainly better. Click a row to see its full specs and to vouch for or flag a value.',
         key_terms:
-            'Basis — where a resolved figure came from: EPA tested, Usable, Gross, an EPA label, an Expected EPA Range.\n' +
+            'Basis — where a resolved figure came from: EPA tested, Usable, Gross, an EPA label, or Est. for a figure no label confirms.\n' +
             'Tested — the best published or EVBench result; the source is named beneath it.\n' +
             'Bar cell — a figure drawn against the longest or largest among the rows shown.\n' +
             'Units follow your imperial/metric toggle.',
@@ -457,22 +479,57 @@ export const CHART_HELP_DEFAULTS = {
             'for display only (e.g. kW↔hp, mi↔km). Bars show the raw values from zero.',
     },
 
+    specsize: {
+        title: 'About the Size chart',
+        data_source:
+            'The selected vehicles drawn to one scale from their dimension specs: length, height, ' +
+            'wheelbase, front overhang, width (with and without mirrors), track, ground clearance and ' +
+            'tire size. A vehicle with a size photo is drawn as that photo, stretched so each point ' +
+            'marked on it lands where the specs put it: bumpers and axles at the length, overhangs and ' +
+            'wheelbase (from the front or rear, its body edges at the width), ground and roof at the height. ' +
+            'Click a vehicle to put it at the back and measure the figures from it. ' +
+            'Photos bend a little to fit, since a camera squeezes a car’s ends. Otherwise its outline is ' +
+            'a generic shape for its body style, stretched to its own figures. Draw: Outlines shows ' +
+            'outlines for every vehicle.',
+        how_to_read:
+            'From the side, the vehicles stand on one ground line, lined up on the point you pick: a ' +
+            'bumper, an axle, or the middle of the wheelbase or the length. From the front, they share ' +
+            'a centerline. Each vehicle is in its series color (a photo stands on a line in it); point at one, or its row in the ' +
+            'table, to bring it forward. The lines below the ground give each vehicle’s length (dots ' +
+            'mark the axles) or width (the lighter line reaches the mirrors). The table compares every ' +
+            'figure with the first vehicle’s.',
+        key_terms:
+            'Wheelbase — front axle to rear axle.\n' +
+            'Overhang — bumper to the nearest axle. Rear overhang is length less wheelbase and front overhang.\n' +
+            'Track — center of one tire to the center of the other, across the vehicle.\n' +
+            'Est. — drawn from a typical value because the spec is missing; the notes under the chart list which.\n' +
+            'Photo — an overhang split as the size photo shows it, because the front overhang spec is missing.\n' +
+            'Units follow your imperial/metric toggle.',
+        math_approach:
+            'No calculation beyond placing the figures: one scale fits the widest drawing to the frame. ' +
+            'Without a front overhang the axles are placed by a typical split of the two overhangs for ' +
+            'the body style; without a tire size the wheel is the rim size plus a typical sidewall. ' +
+            'Neither stand-in is stored.',
+    },
+
     specscatter: {
         title: 'About the Spec Scatter chart',
         data_source:
             'Plots two numeric fields of the vehicle table against each other — one dot per ' +
-            'selected vehicle — to reveal relationships (e.g. battery size vs range, power vs ' +
-            'price). Both axes are the table’s own figures; only numeric fields are offered.',
+            'selected vehicle, or every vehicle the filters leave when Vehicles is All — to ' +
+            'reveal relationships (e.g. battery size vs range, power vs price). Both axes are ' +
+            'the table’s own figures; only numeric fields are offered.',
         how_to_read:
-            'Each dot is a vehicle (X = one field, Y = another); the dashed gray line is a ' +
-            'best-fit trend across all plotted vehicles. Use it to spot correlations and ' +
-            'outliers — a car well above the line is doing better than its peers on the Y ' +
-            'field for its X value. Vehicles missing either value aren’t plotted; a note ' +
-            'under the chart says how many.',
+            'Each dot is a vehicle (X = one field, Y = another). A ring instead of a dot means a ' +
+            'tested figure was not there and the maker’s or EPA’s stands in — hover it to see ' +
+            'which. The dashed lines through the plot are each axis’s median (Medians, under ' +
+            'Display); the dashed gray slope is a best-fit trend. A car well above the trend is ' +
+            'doing better than its peers on the Y field for its X value. Vehicles missing either ' +
+            'value aren’t plotted; a note under the chart says how many.',
         key_terms:
+            'Ring — a stated figure standing in for a tested one.\n' +
+            'Median line — half the plotted vehicles sit on each side.\n' +
             'Trend line — a least-squares straight-line fit through the dots.\n' +
-            'Outlier — a vehicle far from the trend.\n' +
-            'Correlation — how tightly the dots track the line.\n' +
             'Axes are numeric fields only; units follow your imperial/metric toggle.',
         math_approach:
             'Dots are the table’s values (unit-converted for display). The trend line ' +
@@ -480,6 +537,36 @@ export const CHART_HELP_DEFAULTS = {
             'minimize squared vertical error), drawn from the lowest to the highest X. ' +
             'It’s descriptive only — it doesn’t imply causation, and a few vehicles can ' +
             'swing the slope.',
+    },
+
+    chargevrange: {
+        title: 'About Charge vs Range',
+        data_source:
+            'Every vehicle the filters leave (or your selection), placed by how long a charging ' +
+            'stop takes against how far a pack goes. It opens on charge time over the charge ' +
+            'window against EPA range; the field picker offers only range and charging fields. ' +
+            'Both axes are the vehicle table’s own figures.',
+        how_to_read:
+            'Left is a quicker stop, up is more range: the top left is the road-trip corner. A ring ' +
+            'instead of a dot means a tested figure was not there and the maker’s or EPA’s stands ' +
+            'in — the spec’s charge time, or EPA’s highway range under Highway range; hover it to ' +
+            'see which. The dashed lines are each axis’s median (Medians, under Display); the ' +
+            'dashed gray slope is a best-fit trend. Vehicles missing either value aren’t plotted; ' +
+            'a note under the chart says how many.',
+        key_terms:
+            'Charge time — the vehicle’s own charging test over the charge window (Assumptions), ' +
+            'else the maker’s 10→80% time; a maker’s 20→80% time is read as 10→80% by our tests’ ' +
+            'median ratio, about 1.11. Any other window has no maker figure.\n' +
+            'EPA range / Tested range / Highway range — the label for every vehicle; our range ' +
+            'test only; or our test where there is one, else EPA’s highway figure.\n' +
+            'Ring — a stated figure standing in for a tested one.\n' +
+            'Median line — half the plotted vehicles sit on each side.',
+        math_approach:
+            'Dots are the table’s values (unit-converted for display); the trend line is an ' +
+            'ordinary least-squares fit. Tested range and EPA range are not the same quantity: a ' +
+            'test is at a steady highway speed and corrected to your conditions, while EPA’s ' +
+            'combined figure mixes city and highway cycles. A maker’s charge time is usually ' +
+            'quicker than a test, which is why its points are rings.',
     },
 };
 

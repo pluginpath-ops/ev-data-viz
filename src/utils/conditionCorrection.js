@@ -56,6 +56,23 @@
  * is swapped around it. The result is still the one factor both quantities
  * share.
  *
+ * ── Rain (an axis of the wind mode) ──────────────────────────────────────────
+ *
+ * The target is always dry. Each intensity has a knob, written as the range
+ * lost with the whole drive wet (ℓ, RAIN_LOSS). As a rise in consumption that
+ * is δ = ℓ / (1 − ℓ), and energy adds up along the distance, so a test wet for
+ * a share p of its drive is corrected by
+ *
+ *     k_rain = 1 + δ · p
+ *
+ * Flat per intensity, deliberately not speed-dependent: across 60–80 mph the
+ * rolling share of the load falls as the water drag rises with speed, and the
+ * net is within test noise. Its weakest case is a mixed cycle, where the
+ * wipers weigh more per mile; it applies there too.
+ *
+ * Basis, bounds and sources at RAIN_WET_ROAD_LOSS_PCT in constants/epa.js.
+ * Round numbers (3, 6, 9%), to be tuned from paired wet and dry tests (#629).
+ *
  * ── What this does NOT do ────────────────────────────────────────────────────
  *
  * No test records its heating or cooling, so BOTH loads are assumed, from the
@@ -72,7 +89,7 @@
  */
 
 import {
-    AERO_FRACTION, REFERENCE_SPEED_MPH, STANDARD_CONDITIONS, ASSUMED_TEST_CONDITIONS,
+    AERO_FRACTION, REFERENCE_SPEED_MPH, STANDARD_CONDITIONS, ASSUMED_TEST_CONDITIONS, RAIN_LOSS,
 } from '../constants/epa';
 import { airDensityRatio, temperatureDensityRatio, apparentAirspeed } from './epaDerivations';
 import { assumedAccessoryW, effectiveAccessoryW, accessoryFactor } from './accessoryLoad';
@@ -89,9 +106,9 @@ import { val } from './calcTrace';
  * deliberately no mode that corrects one without the other.
  */
 export const CORRECTION_MODES = [
-    { key: 'none',      label: 'No correction',                 axes: [] },
-    { key: 'aero',      label: 'Speed, altitude & temp',        axes: ['speed', 'altitude', 'temperature', 'accessory'] },
-    { key: 'aero_wind', label: 'Speed, altitude, temp & wind',  axes: ['speed', 'altitude', 'temperature', 'wind', 'accessory'] },
+    { key: 'none',      label: 'No correction',                      axes: [] },
+    { key: 'aero',      label: 'Speed, altitude & temp',             axes: ['speed', 'altitude', 'temperature', 'accessory'] },
+    { key: 'aero_wind', label: 'Speed, altitude, temp, wind & rain', axes: ['speed', 'altitude', 'temperature', 'wind', 'rain', 'accessory'] },
 ];
 
 export const DEFAULT_CORRECTION_MODE = 'none';
@@ -118,8 +135,8 @@ const modeAxes = (mode) => (mode === SPEED_ONLY_MODE
  *
  * A run's own value wins over its session's: the session reading is the
  * shared context of the outing, and a run that states its own knows better.
- * Same rule migration 044 documents for temperature. Wind is the run's alone —
- * a session records no wind.
+ * Same rule migration 044 documents for temperature, and 101 for wind speed.
+ * Wind direction is the run's alone: it is relative to the heading driven.
  */
 export function runConditions(run, session = null) {
     return {
@@ -127,8 +144,10 @@ export function runConditions(run, session = null) {
         speedBasis:   run?.speed_basis,
         altitudeFt:   run?.altitude_ft   ?? session?.altitude_ft,
         temperatureF: run?.temperature_f ?? session?.temperature_f,
-        windMph:      run?.avg_wind_speed_mph,
+        windMph:      run?.avg_wind_speed_mph ?? session?.wind_speed_mph,
         windDirDeg:   run?.wind_direction_deg,
+        rain:         run?.rain,
+        rainSharePct: run?.rain_share_pct,
         whPerMile:    consumptionWhPerMile(run),
     };
 }
@@ -227,7 +246,7 @@ function airSpeedSquared(speedMph, windMph, windDirDeg = null) {
  * > 1 means the test was made HARDER than standard and the car is better than
  * it measured; < 1 means the conditions flattered it.
  *
- * @param {Object} conditions  { speedMph, speedBasis, altitudeFt, temperatureF, windMph, windDirDeg, whPerMile } as tested;
+ * @param {Object} conditions  { speedMph, speedBasis, altitudeFt, temperatureF, windMph, windDirDeg, rain, rainSharePct, whPerMile } as tested;
  *                              the wind is read only by a mode with the 'wind' axis, the consumption
  *                              only by one with 'accessory' (a blank takes ASSUMED_TEST_CONSUMPTION_WH_MI)
  * @param {Object} [opts]
@@ -385,7 +404,103 @@ export function correctionFactor(conditions, {
         }
     }
 
+    // Rain: the target is dry, so a wet test is corrected UP (see the module
+    // comment). Blank or 'none' is dry, not missing: nothing to correct and
+    // nothing for Data Checks to chase. It is never assumed for a blank test.
+    // Not speed-dependent, so it applies on a mixed cycle too.
+    const rainFactor = axes.includes('rain') ? rainFactorOf(conditions) : 1;
+    if (rainFactor !== 1) {
+        const loss = RAIN_LOSS[conditions.rain];
+        trace?.step('Rain', {
+            formula: 'k_rain = 1 + δ × p,  δ = ℓ / (1 − ℓ)',
+            values: {
+                ℓ: val(loss * 100, '%', KNOB_OF_RAIN[conditions.rain]),
+                δ: loss / (1 - loss),
+                p: val(wetShare(conditions), null, conditions.rainSharePct != null && conditions.rainSharePct !== '' ? 'data' : 'setting'),
+            },
+            result: rainFactor,
+            note: `${conditions.rain.replace('_', ' ')}; ℓ is range lost with the whole drive wet, p the share that was (blank = all); the target is dry. Round numbers (3, 6, 9%), not yet fitted to tests`,
+        });
+        factor *= rainFactor;
+        applied.push('rain');
+    }
+
     return { factor, applied, missing, skipped, assumed, assumedConsumptionWhMi };
+}
+
+const KNOB_OF_RAIN = { wet_road: 'knob:RAIN_WET_ROAD_LOSS_PCT', light: 'knob:RAIN_LIGHT_LOSS_PCT', heavy: 'knob:RAIN_HEAVY_LOSS_PCT' };
+
+/** The share of the drive that was wet, 0–1; blank means all of it. */
+const wetShare = (c) => (c?.rainSharePct != null && c.rainSharePct !== ''
+    ? Math.min(Math.max(Number(c.rainSharePct), 0), 100) / 100 : 1);
+
+/** k_rain = 1 + δ·p: 1 for a dry test (blank, 'none' or unknown). */
+const rainFactorOf = (c) => {
+    const loss = RAIN_LOSS[c?.rain];
+    if (!(loss > 0) || loss >= 1) return 1;
+    return 1 + (loss / (1 - loss)) * wetShare(c);
+};
+
+/**
+ * The correction taken apart: what each condition moved the figure by.
+ *
+ * Each row is that condition corrected ALONE, the others held at the target
+ * (wind: given the test's own speed, since wind needs a held speed to add to).
+ * The factor is not a sum — the heater swap leans on speed and temperature
+ * together — so the rows need not add up to the net, and are shown beside it
+ * as "each on its own".
+ *
+ * A row exists for every axis the correction used, recorded or assumed
+ * (`assumed: true`). `from`/`to` are in mph, ft, °F and mph of wind (to = 0).
+ * Rain, last, has neither: its row carries the intensity and the wet share.
+ *
+ * @returns {{ factor: number, rows: Array<{ axis: string, from?: number, to?: number, assumed: boolean, pct: number, dirDeg?: number|null, rain?: string, sharePct?: number|null }> }}
+ *   (`dirDeg`: the wind row's direction, 0° a tailwind; `rain`/`sharePct`: the
+ *   rain row's `runs.rain` and wet share, null = all of the drive)
+ */
+export function correctionBreakdown(conditions, opts = {}) {
+    const net = correctionFactor(conditions, opts);
+    const target = opts.target ?? STANDARD_CONDITIONS;
+    const assumedConditions = opts.assumed ?? ASSUMED_TEST_CONDITIONS;
+    const used = new Set([...net.applied, ...net.assumed.map(a => a.axis)]);
+    const assumedAxes = new Set(net.assumed.map(a => a.axis));
+    const factorOf = (c) => correctionFactor(c, opts).factor;
+    // Every axis at the target (no effect), except the ones a row names.
+    const held = { ...conditions, speedMph: target.speedMph, altitudeFt: target.altitudeFt, temperatureF: target.temperatureF, windMph: 0, windDirDeg: null, rain: null, rainSharePct: null };
+
+    const AXES = [
+        { axis: 'speed',       key: 'speedMph',     to: target.speedMph },
+        { axis: 'altitude',    key: 'altitudeFt',   to: target.altitudeFt },
+        { axis: 'temperature', key: 'temperatureF', to: target.temperatureF },
+        { axis: 'wind',        key: 'windMph',      to: 0 },
+    ];
+    const rows = [];
+    for (const { axis, key, to } of AXES) {
+        if (!used.has(axis)) continue;
+        const assumed = assumedAxes.has(axis);
+        // A blank axis stays blank, so correctionFactor assumes it as it did for the net.
+        const own = assumed ? null : conditions[key];
+        const fromKey = { speedMph: 'speedMph', altitudeFt: 'altitudeFt', temperatureF: 'temperatureF' }[key];
+        const from = assumed ? assumedConditions[fromKey] : Number(own);
+        let factor;
+        if (axis === 'wind') {
+            const still = { ...held, speedMph: conditions.speedMph };
+            factor = factorOf({ ...still, windMph: own, windDirDeg: conditions.windDirDeg }) / factorOf(still);
+        } else {
+            factor = factorOf({ ...held, [key]: own });
+        }
+        rows.push({ axis, from, to, assumed, pct: (factor - 1) * 100, ...(axis === 'wind' ? { dirDeg: conditions.windDirDeg ?? null } : {}) });
+    }
+    // Rain has no from→to: it is the test's intensity and wet share, against dry.
+    if (used.has('rain')) {
+        const share = conditions.rainSharePct;
+        rows.push({
+            axis: 'rain', assumed: false, rain: conditions.rain,
+            sharePct: share != null && share !== '' ? Number(share) : null,
+            pct: (factorOf({ ...held, rain: conditions.rain, rainSharePct: share }) - 1) * 100,
+        });
+    }
+    return { factor: net.factor, rows };
 }
 
 /**
@@ -430,10 +545,12 @@ export function applyCorrection({ miPerKwh, miPerSoc }, factor) {
  * A short human note for a corrected series — what moved it, and by how much.
  * Charts show this so a corrected number never passes for a measured one.
  */
-export function correctionNote({ factor, applied, missing, skipped, assumed = [], assumedConsumptionWhMi = null }) {
+export function correctionNote(result) {
+    const { factor, applied, assumed = [] } = result;
+    const caveats = correctionCaveats(result);
     // A skipped axis is worth saying even when nothing was corrected: "not
     // corrected because we cannot" is a different claim from "not corrected".
-    if (!applied?.length && !skipped?.length && !assumed?.length) return null;
+    if (!applied?.length && !assumed.length && !caveats.length) return null;
 
     const parts = [];
     const moved = [...(applied ?? []), ...assumed.map(a => a.axis)].map(axisName);
@@ -441,6 +558,16 @@ export function correctionNote({ factor, applied, missing, skipped, assumed = []
         const pct = (factor - 1) * 100;
         parts.push(`corrected ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% for ${moved.join(', ')}`);
     }
+    return [...parts, ...caveats].join(' · ');
+}
+
+/**
+ * What a correction could NOT do, or leaned on a stand-in for — the note
+ * without its "corrected +x% for …" headline, for a tooltip that already
+ * breaks the headline down (correctionTooltipLines).
+ */
+export function correctionCaveats({ missing, skipped, assumed = [], assumedConsumptionWhMi = null }) {
+    const parts = [];
     for (const s of skipped ?? []) parts.push(`${axisName(s.axis)} not corrected (${s.reason})`);
     // The heater's watts became range through a consumption the test did not
     // record, so the figure leans on a stand-in, and says so.
@@ -451,5 +578,5 @@ export function correctionNote({ factor, applied, missing, skipped, assumed = []
     // A blank wind is calm air by decision, not a gap, so it goes unsaid.
     const unassumed = (missing ?? []).filter(m => m !== 'wind' && !assumed.some(a => a.axis === m));
     if (unassumed.length) parts.push(`no ${unassumed.join('/')} recorded`);
-    return parts.join(' · ');
+    return parts;
 }

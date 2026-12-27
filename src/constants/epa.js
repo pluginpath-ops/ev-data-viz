@@ -153,6 +153,29 @@ export const EPA_DEFAULTS = {
     // two records above both sit below its lower quartile, so they were a low
     // read of the fleet (#506). Refresh it as the data grows.
     ASSUMED_CHARGER_EFF: 0.885,
+    // The car's own fixed draw while it AC charges, watts: onboard charger
+    // standby, electronics, pumps. It is the same whatever the rate, so slower
+    // charging loses more: Cost & Time takes a car's charger efficiency
+    // (above, or its EPA figure) at its onboard charger's full power and
+    // lowers it by this below that, η = η_ref − P₀(1/P − 1/P_ref). One value
+    // for every car: ADAC's per-car fits run about 130–500 W with no pattern
+    // by efficiency or size (r ≈ 0.19 against the full-power loss). 200 W is
+    // the owner's figure (2026-11-15), near the ADAC fit of 210 W.
+    FIXED_DRAW_W: 200,
+    // Phantom drain: the share of the battery a parked car loses a day to its
+    // own electronics, sleep modes and security features. Driving and charging
+    // pay it already (it is in the efficiency figures), so Cost & Time takes it
+    // only while the car is parked. The fallback for a car with no figure of
+    // its own (specs: phantom_drain_pct_day), 1% a day (owner, 2026-11-18);
+    // one owner's R1T measured 1.0% a day over 4,900 parked hours (#590).
+    // Cars run roughly 0–3% a day with their sleep and Sentry-style settings.
+    PHANTOM_DRAIN_PCT_DAY: 1,
+    // Battery warming a home charge buys, parked outside: kWh per kWh of
+    // usable pack per °F below PACK_WARMING_BELOW_F (constants/costToDrive.js).
+    // A GUESS (owner, 2026-11-15), loosely one Rivian R1T: about 5 kWh on a
+    // ~20°F night with a ~135 kWh pack. Real cars vary a lot by heater, pack
+    // and insulation; less in a garage.
+    BATTERY_WARMING_KWH: 0.002,
     // What a DC fast session loses between the car's port and the pack's DC
     // output (what the inverter draws), as a fraction of the energy the
     // station bills (#506). The same span the AC figure above covers, so the
@@ -172,6 +195,12 @@ export const EPA_DEFAULTS = {
     // do not also explain. Sources and the gaps: explainers/facts.json,
     // `dc-fast-round-trip-pairs`.
     DC_FAST_LOSS: 0.09,
+    // A maker that quotes only 20→80% is read as a 10→80% time by this
+    // factor. 10→20% is usually a pack's fastest stretch, so it is less than
+    // the even-rate 70/60 (1.167). Median of our own tested sessions that
+    // cover 10→80%: 1.111, quartiles 1.09–1.14, range 1.07–1.17, 84 sessions
+    // of 54 vehicles (2026-12-03). Refresh it as the data grows.
+    CHARGE_10_80_PER_20_80: 1.11,
     // Condition correction (#188). The aero/rolling split is what lets a
     // measurement be re-priced for speed and air density without per-vehicle
     // road-load coefficients — see utils/conditionCorrection.js. These moved
@@ -199,23 +228,58 @@ export const EPA_DEFAULTS = {
     ASSUMED_TEST_SPEED_MPH:   70,
     ASSUMED_TEST_TEMP_F:      70,
     ASSUMED_TEST_ALTITUDE_FT: 0,
+    // Rain: the range a wet test lost against a dry one, in percent, with the
+    // whole drive wet (#629). Round numbers on purpose: 3, 6, 9, one step of 3
+    // points per intensity. They are a choice made inside the measured bounds,
+    // not a fit (owner, 2026-12-10). Bounds, as range lost:
+    //   wet road (no rain falling)  2–6%
+    //   light rain                  5–9%
+    //   heavy rain                  8–13%
+    // Basis: a Chalmers MSc thesis (2025) on a Volvo EX90, whole-car road load
+    // +5–11% on a 0.1–0.25 mm water film with no rain falling; Ejsmont et al.
+    // (2015), trailer pairs of wet and dry rolling resistance; plus 0.5–1.5%
+    // for wipers and defog in falling rain. The owner's anecdote is lower:
+    // light 2–5%, heavy 5–10%. To be tuned from paired wet and dry tests
+    // (phase 2 of #629). Sources: facts.json `wet-road-load-ex90` and
+    // `wet-rolling-resistance-trailer`. How it is applied: conditionCorrection.js.
+    RAIN_WET_ROAD_LOSS_PCT: 3,
+    RAIN_LIGHT_LOSS_PCT:    6,
+    RAIN_HEAVY_LOSS_PCT:    9,
 
     // The heating and cooling a range test is assumed to have run with (#449).
     // No test records its HVAC use, so the load is a stand-in: DEFAULT_ACCESSORY_W
     // while the cabin holds itself, plus a heater or A/C once the weather leaves
-    // the comfort band. One straight line each way, for every car, whatever
-    // heats it — a heat pump draws roughly half a resistive heater, and the
-    // line cannot tell them apart. The slopes are a starting point, not a fit
-    // (owner, 2026-10-25), read against the reference table in
-    // AccessoryLoadReference.jsx, whose own figures are unsourced: heating at
-    // 50 W/°F is 1,700 W at 32°F (between its heat-pump and resistive columns)
-    // and 3,300 W at 0°F (inside the heat pump's); cooling at 70 W/°F is 1,000 W
-    // at 80°F, the low end of its A/C column. The truth is probably very much
-    // vehicle size and shape dependent; #475 will compare predicted corrections
-    // with actual tests before anything is fitted.
-    ACCESSORY_COMFORT_BAND_F: [60, 70],   // °F: no heating or cooling inside it
-    ACCESSORY_HEAT_W_PER_F:   50,         // W for each °F below the band
-    ACCESSORY_COOL_W_PER_F:   70,         // W for each °F above the band
+    // the comfort band. One load for every car, whatever heats it — a heat pump
+    // draws roughly half a resistive heater, and the model cannot tell them
+    // apart. The truth is probably very much vehicle size and shape dependent;
+    // #475 compares predicted corrections with actual tests before anything is
+    // fitted.
+    //
+    // Heating is a straight line, 50 W/°F: 1,700 W at 32°F (between the heat-pump
+    // and resistive columns of AccessoryLoadReference.jsx, whose own figures are
+    // unsourced) and 3,300 W at 0°F. A starting point (owner, 2026-10-25), and the
+    // two cold-ish screens below put it about right.
+    //
+    // Cooling is a CURVE, the square of the degrees above the band, anchored at
+    // 1,000 W at 95°F (owner, 2026-11-15): 160 W at 80°F, 1,250 W at 98°F. It
+    // was a straight 70 W/°F, which credited 700 W at 80°F and 1,960 W at 98°F,
+    // and that over-corrected hot tests. Same-car repeats under the same
+    // procedure, corrected to 70°F (mi/kWh, hot test against its mild twin):
+    //   R1S Dual Max 96°F vs 66°F       line 2.68 vs 2.58   curve 2.60 vs 2.58
+    //   Model Y Performance 98°F vs
+    //     Model Y L 80°F (owner expects the Performance slightly worse)
+    //                                   line 4.07 vs 4.00   curve 3.91 vs 3.88
+    //   Gravity GT 80°F vs 66°F         line 3.00 vs 3.07   curve 2.93 vs 3.07
+    // The Gravity pair pulls the other way, inside the ~5% that repeats of one
+    // car spread by. The curve's shape is the owner's: A/C barely works at 75°F
+    // and works hard in the 90s. Measured climate and electronics draws, read
+    // off in-car energy screens, are kept in facts.json as
+    // `measured-accessory-loads` — add to it as more turn up. So far they say
+    // mild-weather HVAC is a per-car floor, which cancels in a correction, and
+    // none was hot, so the 95°F anchor is a read of the pairs above.
+    ACCESSORY_COMFORT_BAND_F:  [60, 70],  // °F: no heating or cooling inside it
+    ACCESSORY_HEAT_W_PER_F:    50,        // W for each °F below the band
+    ACCESSORY_COOL_W_AT_95F:   1000,      // W of A/C at 95°F; rises with the square of °F above the band
     // What a range test is taken to have used, in Wh/mi, when it records no
     // energy — the load in watts is turned into range through the test's OWN
     // consumption, and a blank has to be taken as something.
@@ -323,6 +387,15 @@ export const EPA_DEFAULTS = {
     // linked rather than a pack.
     TESTED_CAPACITY_TOLERANCE_PCT: 5,
 
+    // How far the pack a range test implies (its measured kWh over the SoC it
+    // used, scaled to 100%) may sit from EPA tested before the test is flagged
+    // (owner, 2026-11-06). EPA tested is the usable figure read the most
+    // consistently: what the pack gives while it can still hold 70–75 mph. Tests
+    // that drive on past 0% at low speed draw more than it — some GM packs by
+    // several percent — and a faded pack or a wrong link draws less. Both are
+    // worth a look; neither changes the figure calculations use.
+    TEST_PACK_VS_EPA_PCT: 5,
+
     // How far EPA tested may vary across one vehicle's linked configurations
     // before it reads as two packs on one vehicle row, or a wrong link.
     TESTED_SPREAD_PCT: 5,
@@ -355,6 +428,8 @@ export const LABEL_SPREAD_PCT =
     resolve('LABEL_SPREAD_PCT', EPA_DEFAULTS.LABEL_SPREAD_PCT);
 export const TESTED_CAPACITY_TOLERANCE_PCT =
     resolve('TESTED_CAPACITY_TOLERANCE_PCT', EPA_DEFAULTS.TESTED_CAPACITY_TOLERANCE_PCT);
+export const TEST_PACK_VS_EPA_PCT =
+    resolve('TEST_PACK_VS_EPA_PCT', EPA_DEFAULTS.TEST_PACK_VS_EPA_PCT);
 export const TESTED_SPREAD_PCT =
     resolve('TESTED_SPREAD_PCT', EPA_DEFAULTS.TESTED_SPREAD_PCT);
 export const PACK_BUFFER_PCT_BAND =
@@ -374,7 +449,11 @@ export const DEFAULT_SS_ETA      = resolve('DEFAULT_SS_ETA',      EPA_DEFAULTS.D
 export const DEFAULT_ACCESSORY_W = resolve('DEFAULT_ACCESSORY_W', EPA_DEFAULTS.DEFAULT_ACCESSORY_W);
 export const ACCESSORY_LOAD_KW   = DEFAULT_ACCESSORY_W / 1000;  // derived (kW)
 export const ASSUMED_CHARGER_EFF = resolve('ASSUMED_CHARGER_EFF', EPA_DEFAULTS.ASSUMED_CHARGER_EFF);
+export const FIXED_DRAW_W        = resolve('FIXED_DRAW_W',        EPA_DEFAULTS.FIXED_DRAW_W);
+export const PHANTOM_DRAIN_PCT_DAY = resolve('PHANTOM_DRAIN_PCT_DAY', EPA_DEFAULTS.PHANTOM_DRAIN_PCT_DAY);
+export const BATTERY_WARMING_KWH = resolve('BATTERY_WARMING_KWH', EPA_DEFAULTS.BATTERY_WARMING_KWH);
 export const DC_FAST_LOSS        = resolve('DC_FAST_LOSS',        EPA_DEFAULTS.DC_FAST_LOSS);
+export const CHARGE_10_80_PER_20_80 = resolve('CHARGE_10_80_PER_20_80', EPA_DEFAULTS.CHARGE_10_80_PER_20_80);
 export const AERO_FRACTION        = resolve('AERO_FRACTION',        EPA_DEFAULTS.AERO_FRACTION);
 export const TOWING_AERO_FRACTION = resolve('TOWING_AERO_FRACTION', EPA_DEFAULTS.TOWING_AERO_FRACTION);
 export const REFERENCE_SPEED_MPH  = resolve('REFERENCE_SPEED_MPH',  EPA_DEFAULTS.REFERENCE_SPEED_MPH);
@@ -393,13 +472,25 @@ export const ASSUMED_TEST_CONDITIONS = {
     altitudeFt:   resolve('ASSUMED_TEST_ALTITUDE_FT', EPA_DEFAULTS.ASSUMED_TEST_ALTITUDE_FT),
 };
 
+/**
+ * Range lost in rain against dry, the whole drive wet, as a fraction
+ * (0.065 = 6.5%). Keyed by `runs.rain`; 'none' and blank are dry.
+ */
+export const RAIN_LOSS = {
+    wet_road: resolve('RAIN_WET_ROAD_LOSS_PCT', EPA_DEFAULTS.RAIN_WET_ROAD_LOSS_PCT) / 100,
+    light:    resolve('RAIN_LIGHT_LOSS_PCT',    EPA_DEFAULTS.RAIN_LIGHT_LOSS_PCT) / 100,
+    heavy:    resolve('RAIN_HEAVY_LOSS_PCT',    EPA_DEFAULTS.RAIN_HEAVY_LOSS_PCT) / 100,
+};
+
 /** The heating and cooling a range test is assumed to have run with (#449). */
 export const ACCESSORY_COMFORT_BAND_F =
     resolve('ACCESSORY_COMFORT_BAND_F', EPA_DEFAULTS.ACCESSORY_COMFORT_BAND_F);
 export const ACCESSORY_HEAT_W_PER_F =
     resolve('ACCESSORY_HEAT_W_PER_F', EPA_DEFAULTS.ACCESSORY_HEAT_W_PER_F);
-export const ACCESSORY_COOL_W_PER_F =
-    resolve('ACCESSORY_COOL_W_PER_F', EPA_DEFAULTS.ACCESSORY_COOL_W_PER_F);
+export const ACCESSORY_COOL_W_AT_95F =
+    resolve('ACCESSORY_COOL_W_AT_95F', EPA_DEFAULTS.ACCESSORY_COOL_W_AT_95F);
+/** The temperature ACCESSORY_COOL_W_AT_95F is quoted at. Fixed: it is the knob's unit, not a setting. */
+export const ACCESSORY_COOL_ANCHOR_F = 95;
 export const ASSUMED_TEST_CONSUMPTION_WH_MI =
     resolve('ASSUMED_TEST_CONSUMPTION_WH_MI', EPA_DEFAULTS.ASSUMED_TEST_CONSUMPTION_WH_MI);
 

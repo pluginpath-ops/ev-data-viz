@@ -1,3 +1,4 @@
+import { energyToSave } from '../utils/runEfficiency';
 import { getSupabase } from './supabase';
 import { RETIRED_RUN_COLOR } from '../utils/colorUtils';
 import { fetchSiteSettings, updateCachedSetting, MODEL_CONSTANTS_KEY } from './siteSettings';
@@ -350,9 +351,27 @@ const CERTIFICATIONS_EMBED = `certifications:epa_certification_test_vehicles(id,
  * Guide candidate check derive from. Shared with the link sweep, so a
  * suggestion is checked against exactly what the EPA tab will read.
  */
-const EPA_LAB_FIELDS = `test_vehicle_id, test_group, model_year, make, epa_carline_name, drive, transmission, fuel_type, vehicle_config_number, evap_family, useable_kwh, total_voltage, battery_specific_energy, accessory_load_w_override, charger_efficiency_override, label_combined_mpge, label_hwy_mpge, label_range_published, label_city_mpge, label_city_range_mi, label_hwy_range_mi, unadj_city_mpge, unadj_hwy_mpge, adj_city_mpge, adj_hwy_mpge, label_adjustment_factor, label_calc_approach, nominal_pack_kwh, overrides, cd_range_combined_calc, cd_range_hwy_calc, preferred_test_number, derived_5cycle_coefficient, display_name, epa_coefficient_sets(id, category, is_primary, target_a, target_b, target_c, set_a, set_b, set_c, equiv_test_weight_lbs), epa_tests(id, test_number, test_date, procedure_code, total_dc_energy_kwh, ac_recharge_kwh, cd_range_combined_calc, cd_range_hwy_calc, mfr_test_vehicle_comments, mfr_test_comments, epa_test_phases(id, phase_index, phase_type, dc_energy_kwh, distance_mi))`;
+const EPA_LAB_COLUMNS = `test_vehicle_id, test_group, model_year, make, epa_carline_name, drive, transmission, fuel_type, vehicle_config_number, evap_family, useable_kwh, total_voltage, battery_specific_energy, accessory_load_w_override, charger_efficiency_override, label_combined_mpge, label_hwy_mpge, label_range_published, label_city_mpge, label_city_range_mi, label_hwy_range_mi, unadj_city_mpge, unadj_hwy_mpge, adj_city_mpge, adj_hwy_mpge, label_adjustment_factor, label_calc_approach, nominal_pack_kwh, overrides, cd_range_combined_calc, cd_range_hwy_calc, preferred_test_number, derived_5cycle_coefficient, display_name`;
+const EPA_LAB_FIELDS = `${EPA_LAB_COLUMNS}, epa_coefficient_sets(id, category, is_primary, target_a, target_b, target_c, set_a, set_b, set_c, equiv_test_weight_lbs), epa_tests(id, test_number, test_date, procedure_code, total_dc_energy_kwh, ac_recharge_kwh, cd_range_combined_calc, cd_range_hwy_calc, mfr_test_vehicle_comments, mfr_test_comments, epa_test_phases(id, phase_index, phase_type, dc_energy_kwh, distance_mi))`;
 
 const EPA_TEST_VEHICLE_FIELDS = `${EPA_LAB_FIELDS}, ${CERTIFICATIONS_EMBED}`;
+
+/**
+ * What the startup vehicle read carries of a test vehicle (#501): the label,
+ * the overrides and the tests' headline figures, plus certifications and Guide
+ * rows. These are all that `resolveEpaRange`, the capacity window and the
+ * table's EPA columns read, so no figure on a first load depends on the rest.
+ * The coefficient sets and each test's phases and comments (about a third of
+ * the EPA bytes) come from getEpaDetail, where they are shown.
+ */
+const EPA_SLIM_LAB_FIELDS = `${EPA_LAB_COLUMNS}, epa_tests(test_number, test_date, procedure_code, total_dc_energy_kwh, ac_recharge_kwh, cd_range_combined_calc, cd_range_hwy_calc)`;
+const EPA_STARTUP_FIELDS = `${EPA_SLIM_LAB_FIELDS}, ${CERTIFICATIONS_EMBED}`;
+
+/** What startup leaves out, keyed by test_vehicle_id (see EPA_SLIM_LAB_FIELDS). */
+const EPA_DETAIL_FIELDS = `test_vehicle_id, epa_coefficient_sets(id, category, is_primary, target_a, target_b, target_c, set_a, set_b, set_c, equiv_test_weight_lbs), epa_tests(id, test_number, test_date, procedure_code, total_dc_energy_kwh, ac_recharge_kwh, cd_range_combined_calc, cd_range_hwy_calc, mfr_test_vehicle_comments, mfr_test_comments, epa_test_phases(id, phase_index, phase_type, dc_energy_kwh, distance_mi))`;
+
+/** A vehicle-images public URL's path inside the bucket: ".../vehicle-images/size/30-side.png?v=1" → "size/30-side.png". */
+const vehicleImagePathOf = (url) => decodeURIComponent(new URL(url).pathname.split('/vehicle-images/')[1] ?? '');
 
 class DataService {
   constructor() {
@@ -417,12 +436,21 @@ class DataService {
     //
     // epa_vehicle_mappings is a wildcard for the same reason: `is_primary`
     // arrives with migration 067, and naming it would blank the site until then.
-    const base = '*, runs(*, data_points(count)), vehicle_tags(tags(id, name)), vehicle_performance(*), manufacturers(id,name,country), spec_links!spec_links_target_vehicle_id_fkey(*)';
+    //
+    // green_ncap_assessments (migration 100) is named, columns and all: every
+    // database the app reads has it, and its `published` jsonb is not needed
+    // at startup. Only the charger efficiency fallback reads it so far.
+    const base = '*, runs(*, data_points(count)), vehicle_tags(tags(id, name)), vehicle_performance(*), manufacturers(id,name,country), spec_links!spec_links_target_vehicle_id_fkey(*), green_ncap_assessments(id, slug, test_year, grid_to_battery, page_url)';
     const query = (select) => getSupabase()
       .from('vehicles')
       .select(select)
       .order('created_at', { ascending: false });
-    const { data, error } = await query(`${base}, epa_vehicle_mappings(*, epa_test_vehicles(${EPA_TEST_VEHICLE_FIELDS}))`);
+    // Size photos (migration 102) are read beside it, not embedded: a site
+    // whose database lacks the table draws outlines instead of failing to load.
+    const [{ data, error }, sizePhotos] = await Promise.all([
+      query(`${base}, epa_vehicle_mappings(*, epa_test_vehicles(${EPA_STARTUP_FIELDS}))`),
+      this.#getSizePhotos(),
+    ]);
 
     // Never swallow this. Destructuring only `data` made a failed query look
     // identical to an empty account, which turned a missing migration into a
@@ -464,6 +492,8 @@ class DataService {
           // the vehicle's year, with that year's Guide figures (#374).
           epaTestVehicle:  viewForVehicle(v.year, m.epa_test_vehicles),
         })),
+        green_ncap: v.green_ncap_assessments || [],
+        size_photos: sizePhotos.get(v.id) ?? {},
         tags:  (v.vehicle_tags || []).map(vt => vt.tags).filter(Boolean),
         runs:  (v.runs || []).map(shapeRun),
       };
@@ -496,6 +526,25 @@ class DataService {
       ...v,
       runs: [...v.runs, ...buildInheritedRuns(v, runById, runToVehicle, lineageChargingTests(v, byId))],
     }));
+  }
+
+  /**
+   * The coefficient sets and full tests the startup read leaves out (#501), by
+   * test_vehicle_id. Merged onto a vehicle by utils/epaDetail.
+   */
+  async getEpaDetail(testVehicleIds = []) {
+    const ids = [...new Set(testVehicleIds)].filter(Boolean);
+    if (!this.useSupabase || !ids.length) return {};
+    // In chunks: a few hundred ids in one URL is past what the gateway accepts.
+    const chunks = [];
+    for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+    const results = await Promise.all(chunks.map(async (chunk) => {
+      const { data, error } = await getSupabase()
+        .from('epa_test_vehicles').select(EPA_DETAIL_FIELDS).in('test_vehicle_id', chunk);
+      if (error) throw error;
+      return data || [];
+    }));
+    return Object.fromEntries(results.flat().map(r => [r.test_vehicle_id, r]));
   }
 
   // ── Manufacturers ─────────────────────────────────────────────────────────
@@ -1075,12 +1124,12 @@ class DataService {
    * every cache while the object itself can be held for a year. Without the
    * stamp a long max-age would pin the old picture in browsers indefinitely.
    */
-  async #putVehicleImageObject(path, blob) {
+  async #putVehicleImageObject(path, blob, contentType = 'image/jpeg') {
     const { error } = await getSupabase().storage
       .from('vehicle-images')
       .upload(path, blob, {
         upsert: true,
-        contentType: 'image/jpeg',
+        contentType,
         cacheControl: String(IMAGE_CACHE_SECONDS),
       });
     if (error) throw error;
@@ -1108,6 +1157,108 @@ class DataService {
       refused.code = '42501';
       throw refused;
     }
+  }
+
+  /**
+   * Every size photo, as a Map of vehicle id → { side, front }. Empty, with a
+   * warning, where the table is missing (migration 102 not applied).
+   */
+  async #getSizePhotos() {
+    // Up to three rows a vehicle, so a bare select stops at 1000 rows — about
+    // 330 photographed vehicles — and says nothing. Paged, in key order.
+    const byVehicle = new Map();
+    let data;
+    try {
+      data = await fetchAllRows(() => getSupabase().from('vehicle_size_photos').select('*')
+        .order('vehicle_id', { ascending: true }).order('view', { ascending: true }));
+    } catch (error) {
+      console.warn('Size photos not loaded:', error.message);
+      return byVehicle;
+    }
+    for (const row of data || []) {
+      byVehicle.set(row.vehicle_id, { ...(byVehicle.get(row.vehicle_id) ?? {}), [row.view]: row });
+    }
+    return byVehicle;
+  }
+
+  /**
+   * Save a vehicle's side or front size photo (docs/size-photos-plan.md).
+   *
+   * Files first, then the row, so a failed upload never leaves a row pointing
+   * at nothing. `cutout` (PNG) and `original` are Blobs, each only when it
+   * changed: moving the marks or editing the credit writes the row alone.
+   *
+   * @param {number} vehicleId
+   * @param {'side'|'front'} view
+   * @param {{ cutout?: Blob, original?: Blob, originalExt?: string,
+   *           fields: { width_px, height_px, marks, trim, mirrored, source_url, credit } }} save
+   * @returns {Promise<object>} the saved row
+   */
+  async saveSizePhoto(vehicleId, view, { cutout = null, original = null, originalExt = 'jpg', fields }) {
+    const row = { vehicle_id: vehicleId, view, ...fields, updated_at: new Date().toISOString() };
+    const stem = `size/${vehicleId}-${view}`;
+    const [imageUrl, originalUrl] = await Promise.all([
+      cutout ? this.#putVehicleImageObject(`${stem}.png`, cutout, 'image/png') : null,
+      original ? this.#putVehicleImageObject(`${stem}-original.${originalExt}`, original, original.type || 'image/jpeg') : null,
+    ]);
+    if (imageUrl) row.image_url = imageUrl;
+    if (originalUrl) row.original_url = originalUrl;
+    // No new image means the row exists and only its marks or credit change.
+    // That must be an UPDATE: an upsert is an INSERT first, and Postgres
+    // refuses its missing image_url (NOT NULL) before the conflict is reached.
+    const table = getSupabase().from('vehicle_size_photos');
+    const { data, error } = imageUrl
+      ? await table.upsert(row, { onConflict: 'vehicle_id,view' }).select().single()
+      : await table.update(row).eq('vehicle_id', vehicleId).eq('view', view).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  /** Remove a size photo: its row, then its files (a stray file is harmless; a row without one is not). */
+  async deleteSizePhoto(vehicleId, view, originalUrl = null) {
+    const { error } = await getSupabase()
+      .from('vehicle_size_photos').delete().eq('vehicle_id', vehicleId).eq('view', view);
+    if (error) throw error;
+    const stem = `size/${vehicleId}-${view}`;
+    const originalPath = originalUrl ? vehicleImagePathOf(originalUrl) : null;
+    await getSupabase().storage.from('vehicle-images').remove([`${stem}.png`, ...(originalPath ? [originalPath] : [])]);
+  }
+
+  /**
+   * Give a vehicle its own copy of the size photo it inherits: the cutout and
+   * the original copied to its own paths (size/<vehicleId>-<view>…), then its
+   * own row, with the same marks, trim, source and credit. After this, the
+   * source vehicle's photo can be replaced or deleted without touching it.
+   *
+   * Files first, then the row, as saveSizePhoto does. An insert, not an
+   * upsert: a vehicle with its own photo has nothing to inherit.
+   *
+   * @param {number} vehicleId  the vehicle getting the copy
+   * @param {'side'|'front'|'rear'} view
+   * @param {object} from  the inherited row
+   * @returns {Promise<object>} the new row
+   */
+  async copySizePhoto(vehicleId, view, from) {
+    const stem = `size/${vehicleId}-${view}`;
+    // Fetched from the public URL and uploaded again, rather than a Storage
+    // copy: the same read and write every size photo save already relies on.
+    const copyTo = async (url, to) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`couldn't read ${vehicleImagePathOf(url)} (${res.status})`);
+      const blob = await res.blob();
+      return this.#putVehicleImageObject(to, blob, blob.type || 'image/png');
+    };
+    const originalExt = from.original_url ? vehicleImagePathOf(from.original_url).split('.').pop() : null;
+    const [imageUrl, originalUrl] = await Promise.all([
+      copyTo(from.image_url, `${stem}.png`),
+      from.original_url ? copyTo(from.original_url, `${stem}-original.${originalExt}`) : null,
+    ]);
+    // Dropped: the new row is this vehicle's, by whoever copies it.
+    const { vehicle_id: _from, updated_by: _by, ...fields } = from;
+    const row = { ...fields, vehicle_id: vehicleId, view, image_url: imageUrl, original_url: originalUrl, updated_at: new Date().toISOString() };
+    const { data, error } = await getSupabase().from('vehicle_size_photos').insert(row).select().single();
+    if (error) throw error;
+    return data;
   }
 
   /**
@@ -1376,6 +1527,24 @@ class DataService {
   }
 
   /**
+   * Move a test to another vehicle: the same run (points, notes, pairings and
+   * every link FROM other vehicles stay), owned by a new vehicle. The target's
+   * own link to it goes, since it would read its own test, and the run lets go
+   * of "default" so it cannot collide with a default the target already has.
+   * Needs the database: a signed-out browser has no one to move it for.
+   */
+  async moveRunToVehicle(runId, targetVehicleId) {
+    if (!this.useSupabase || !this.user) throw new Error('Sign in to move a test.');
+    const sb = getSupabase();
+    const { error } = await sb.from('runs')
+      .update({ vehicle_id: targetVehicleId, is_default: false }).eq('id', runId);
+    if (error) throw error;
+    const { error: linkError } = await sb.from('spec_links')
+      .delete().eq('target_vehicle_id', targetVehicleId).eq('source_run_id', runId);
+    if (linkError) throw linkError;
+  }
+
+  /**
    * Delete a vehicle, passing its own specs, color, photo and tags to the
    * vehicles that inherit from it and re-pointing them at its source, so none
    * of them changes what it shows (migration 075, utils/vehicleDeletion.js).
@@ -1435,7 +1604,8 @@ class DataService {
       end_soc:           numField(run.endSoc,          run.end_soc),
       speed_mph:         numField(run.speedMph,        run.speed_mph),
       distance_miles:    numField(run.distanceMiles,   run.distance_miles),
-      energy_kwh:        numField(run.energyKwh,       run.energy_kwh),
+      // Energy as entered, else computed from a stated efficiency and the distance.
+      energy_kwh:        energyToSave({ energyKwh: coalesce(run.energyKwh, run.energy_kwh), distanceMiles: coalesce(run.distanceMiles, run.distance_miles), efficiencyMiKwh: coalesce(run.efficiencyMiKwh, run.efficiency_mi_kwh) }),
       charge_energy_kwh: numField(run.chargeEnergyKwh, run.charge_energy_kwh),
       temperature_f:     numField(run.temperatureF,    run.temperature_f),
       altitude_ft:       numField(run.altitudeFt,       run.altitude_ft),
@@ -1443,6 +1613,13 @@ class DataService {
       avg_wind_speed_mph: numField(run.windSpeedMph,     run.avg_wind_speed_mph),
       wind_direction_deg: numField(run.windDirectionDeg, run.wind_direction_deg),
       source_url: coalesce(run.sourceUrl, run.source_url) || null,
+      // Only when recorded, so a test without them never names a column an
+      // unmigrated database lacks (migration 104).
+      ...((run.rain || null) ? { rain: (run.rain || null) } : {}),
+      ...(numField(run.rainSharePct, run.rain_share_pct) != null ? { rain_share_pct: numField(run.rainSharePct, run.rain_share_pct) } : {}),
+      ...(numField(run.avgSpeedMph,  run.avg_speed_mph)  != null ? { avg_speed_mph:  numField(run.avgSpeedMph,  run.avg_speed_mph) }  : {}),
+      ...(numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) != null ? { efficiency_mi_kwh: numField(run.efficiencyMiKwh, run.efficiency_mi_kwh) } : {}),
+      ...(numField(run.driveTimeMin, run.drive_time_min) != null ? { drive_time_min: numField(run.driveTimeMin, run.drive_time_min) } : {}),
       // Only when recorded: a test added without it never names a column an
       // unmigrated database lacks (migration 073).
       ...(toPreconditioned(run.preconditioned) != null ? { preconditioned: toPreconditioned(run.preconditioned) } : {}),
@@ -1680,7 +1857,11 @@ class DataService {
       return;
     }
     const { error } = await getSupabase().from('runs').update({
-      name: updates.name, date: updates.date || null,
+      // Only when given: a partial update (Unlist, a session's copy-down)
+      // sending `date: null` cleared the test's date. Undefined keys drop out
+      // of the JSON on their own; null does not.
+      name: updates.name,
+      ...(updates.date !== undefined ? { date: updates.date || null } : {}),
       software_version: updates.softwareVersion, conditions: updates.conditions,
       ...(updates.calculated_fields !== undefined ? { calculated_fields: updates.calculated_fields } : {}),
       ...(updates.kind !== undefined ? { kind: updates.kind } : {}),
@@ -1688,8 +1869,14 @@ class DataService {
       ...(updates.startSoc !== undefined ? { start_soc: updates.startSoc !== '' ? Number(updates.startSoc) : null } : {}),
       ...(updates.endSoc !== undefined ? { end_soc: updates.endSoc !== '' ? Number(updates.endSoc) : null } : {}),
       ...(updates.speedMph !== undefined ? { speed_mph: updates.speedMph !== '' ? Number(updates.speedMph) : null } : {}),
+      ...(updates.rain !== undefined ? { rain: updates.rain || null } : {}),
+      ...(updates.rainSharePct !== undefined ? { rain_share_pct: updates.rainSharePct !== '' ? Number(updates.rainSharePct) : null } : {}),
+      ...(updates.avgSpeedMph !== undefined ? { avg_speed_mph: updates.avgSpeedMph !== '' ? Number(updates.avgSpeedMph) : null } : {}),
+      ...(updates.driveTimeMin !== undefined ? { drive_time_min: updates.driveTimeMin !== '' ? Number(updates.driveTimeMin) : null } : {}),
       ...(updates.distanceMiles !== undefined ? { distance_miles: updates.distanceMiles !== '' ? Number(updates.distanceMiles) : null } : {}),
-      ...(updates.energyKwh !== undefined ? { energy_kwh: updates.energyKwh !== '' ? Number(updates.energyKwh) : null } : {}),
+      ...(updates.efficiencyMiKwh !== undefined ? { efficiency_mi_kwh: updates.efficiencyMiKwh !== '' ? Number(updates.efficiencyMiKwh) : null } : {}),
+      // Energy as entered, else computed from a stated efficiency and the distance.
+      ...(updates.energyKwh !== undefined ? { energy_kwh: energyToSave(updates) } : {}),
       ...(updates.chargeEnergyKwh !== undefined ? { charge_energy_kwh: updates.chargeEnergyKwh !== '' ? Number(updates.chargeEnergyKwh) : null } : {}),
       ...(updates.temperatureF !== undefined ? { temperature_f: updates.temperatureF !== '' ? Number(updates.temperatureF) : null } : {}),
       ...(updates.speedBasis !== undefined ? { speed_basis: updates.speedBasis || null } : {}),

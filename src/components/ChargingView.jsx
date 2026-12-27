@@ -40,8 +40,10 @@ import ColorSourceNote from './ColorSourceNote';
 import { useAppContext } from '../context/AppContext';
 import { useTheme } from '../hooks/useTheme';
 import { useRunSelection } from '../hooks/useRunSelection';
+import { vehicleSetKey, colorPicksSetter } from '../utils/colorPicks';
 import { convDistance } from '../utils/unitConversions';
-import { chargingAxisOptions } from '../utils/chargingAxes';
+import { distanceLabel } from '../utils/unitConversions';
+import { chargingAxisOptions, axisForBasis, DEFAULT_RANGE_BASIS } from '../utils/chargingAxes';
 import AxisPicker from './AxisPicker';
 import ZoomHint from './ZoomHint';
 import { useChartZoom } from '../hooks/useChartZoom';
@@ -52,12 +54,16 @@ import { rangePartnersOfCharging, setChargingPartner } from '../utils/pairings';
 import { resolveRangeSource, epaRangeOption, isEpaPartnerId, EPA_PARTNER_ID } from '../utils/rangeSource';
 import { chartTheme, applyChartDefaults } from '../utils/chartTheme';
 import PlotFrame from './charts/PlotFrame';
+import PlaybackControl from './charts/PlaybackControl';
+import PlaybackStamp, { playbackStampText } from './charts/PlaybackStamp';
+import { formatElapsed } from '../utils/chartPlayback';
+import { useChartPlayback } from '../hooks/useChartPlayback';
 import { useChartPng } from '../hooks/useChartPng';
 import { useStickyChartColors } from '../hooks/useStickyChartColors';
 import { seriesRowsOf, DEFAULT_RUN_COLOR, DEFAULT_SERIES_PALETTE, withAlpha } from '../utils/colorUtils';
 import ChartInfoBubble from './ChartInfoBubble';
 import InfoIcon from './InfoIcon';
-import { compositeConditions, compositeExplainer, compositeFrom, earliestStart, clockedStart, spreadAlong, THIN_SUPPORT, COMPOSITE_MIN_TESTS } from '../utils/compositeCurve';
+import { compositeConditions, compositeExplainer, compositeFrom, earliestStart, clockedStart, spreadAlong, THIN_SUPPORT } from '../utils/compositeCurve';
 import { statisticalRuns } from '../utils/runListing';
 import { reportedRangeRun } from '../utils/testedRange';
 import { countParts } from '../utils/plotCaption';
@@ -102,6 +108,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     const chartInstance = useRef(null);
     const readout = useChartReadout();
     const { zoomed, resetZoom, zoomOptions, plugin: zoomStatePlugin } = useChartZoom(chartInstance);
+    const playback = useChartPlayback();
     const [runDataCache, setRunDataCache] = useState({});
     const [loadingData, setLoadingData] = useState(false);
 
@@ -202,8 +209,11 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
         handSet,
         onHandSet: on => setChartConfig(prev => ({ ...prev, handSet: on })),
         palette: chartConfig.seriesPalette ?? DEFAULT_SERIES_PALETTE,
-        resetKey: selectedVehicleIds.join(','),
+        resetKey: vehicleSetKey(selectedVehicleIds),
         vehicles: selectedVehicles,
+        chart: 'charging',
+        colorPicks: chartConfig.colorPicks,
+        setColorPicks: colorPicksSetter(setChartConfig),
     });
 
     // A pairing change invalidates cached range values: the derived range is
@@ -343,7 +353,8 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     // Memoized because the frame's title derives from it: a fresh array every
     // render made that memo churn, which the lint spotted before anyone noticed
     // the work. Only the unit system moves it.
-    const axisOptions = useMemo(() => chargingAxisOptions(units), [units]);
+    const rangeBasis = chartConfig.rangeBasis ?? DEFAULT_RANGE_BASIS;
+    const axisOptions = useMemo(() => chargingAxisOptions(units, rangeBasis), [units, rangeBasis]);
     const [axesOpen, setAxesOpen] = useRememberedOpen('charging-axes', true);
 
     // Convert a stored (imperial) field value to the current unit system for display.
@@ -357,7 +368,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     /**
      * Get the value for a field key, computing virtual fields (cRate, socRate, rangeRate, rangeRateHr)
      * on-the-fly from stored chargeRate + vehicle metadata.
-     * vehicleBattery = kWh, vehicleRange = rated miles
+     * vehicleBattery = kWh, vehicleRange = the full-pack range for the range-rate axes (EPA or tested, per the range basis)
      */
     // The correction factor for a run's RANGE axis, recomputed on every render so
     // the dropdown takes effect immediately. Cheap and synchronous: the pairing
@@ -445,11 +456,11 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     // test that began above the start joins it partway up. Whenever the chart
     // measures FROM a SoC — race mode, or any "… Added" axis — each selected
     // composite is rebuilt from its own tests cut at a start SoC
-    // (compositeCurve.compositeFrom). The owner's rule: added is computed back
-    // as far as the chart or the data allows. In race mode the chart sets it —
-    // the race threshold. Outside race mode nothing is common anyway, so each
-    // composite starts as far back as its tests allow (earliestStart), the
-    // way a test outside race mode keeps its own start.
+    // (compositeCurve.compositeFrom). Every curve starts at ONE start SoC
+    // (raceThreshold): race mode's, and on any "… Added" axis too (owner,
+    // 2026-11-14). Each curve from its own lowest point made zero mean a
+    // different SoC per car — 12% for the R2, 2% for the iX3 — so the axis
+    // compared nothing. Tests are cut at the start the same way (alignSeries).
     //
     // The tests' points are fetched once per stored version of the composite;
     // until they arrive, or if they cannot be read, the stored curve stands in.
@@ -460,7 +471,10 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     const spreadOnAdded = ADDED_AXES.has(chartConfig.yAxis) && (raceActive || ADDED_SPREAD_X.has(chartConfig.xAxis));
     const spreadAvailable = SPREAD_AXES.has(chartConfig.yAxis) || spreadOnAdded;
     const spreadShown = spreadOnAdded ? (chartConfig.addedSpread ?? false) : (chartConfig.compositeSpread ?? true);
-    const compositesFromStart = raceActive || plotsAdded;
+    // Playback does NOT cut at the start: its clock is minutes from the start
+    // SoC, below zero before it (clockOf in the chart build), so pressing Play
+    // leaves the curves and axes as they were.
+    const measuresFromStart = raceActive || plotsAdded;
     const [compositeMembers, setCompositeMembers] = useState({});
     /** Composite id → the typical width of its test spread with every test
      *  counted (from its fullStart), measured by the chart effect, which alone
@@ -468,7 +482,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     const [spreadEstimates, setSpreadEstimates] = useState({});
     const membersKey = (run) => `${run.id}:${run.composite?.version ?? ''}:${run.composite?.fingerprint ?? ''}`;
     useEffect(() => {
-        if (!compositesFromStart || !dataService.useSupabase) return;
+        if (!measuresFromStart || !dataService.useSupabase) return;
         const missing = selectedComposites.filter(({ run }) => !(membersKey(run) in compositeMembers));
         if (!missing.length) return;
         (async () => {
@@ -488,7 +502,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             }
             setCompositeMembers(prev => ({ ...prev, ...updates }));
         })();
-    }, [compositesFromStart, selectedComposites]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [measuresFromStart, selectedComposites]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // The lowest SoC every selected run actually reaches. A fixed default —
     // 10% for a long time here — silently drops every run that started above
@@ -501,7 +515,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
         let compositesReach = null;
         for (const id of selectedRuns || []) {
             const composite = selectedComposites.find(c => c.run.id === id)?.run;
-            const members = composite && compositesFromStart ? compositeMembers[membersKey(composite)] : null;
+            const members = composite && measuresFromStart ? compositeMembers[membersKey(composite)] : null;
             if (members) {
                 const from = earliestStart(members);
                 if (from != null && (compositesReach == null || from > compositesReach)) compositesReach = from;
@@ -511,19 +525,33 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
         }
         const common = minimumCommonSoc(series);
         return compositesReach == null ? common : Math.max(common ?? compositesReach, compositesReach);
-    }, [selectedRuns, runDataCache, selectedComposites, compositesFromStart, compositeMembers]);
+    }, [selectedRuns, runDataCache, selectedComposites, measuresFromStart, compositeMembers]);
 
     // An explicit choice wins; otherwise follow the data as the selection changes.
     const raceThreshold = chartConfig.raceThreshold ?? commonSoc ?? 10;
+    // The start SoC: the Race mode and Added from fields, and the playback
+    // bar's. Cleared, it follows the data again (commonSoc).
+    const startField = (
+        <NumberInput
+            min={0} max={100} integer allowEmpty
+            value={chartConfig.raceThreshold ?? commonSoc}
+            placeholder={commonSoc != null ? String(commonSoc) : '10'}
+            onChange={v => setChartConfig({ ...chartConfig, raceThreshold: v })}
+            className="form-input soc-input"
+            title={commonSoc != null && chartConfig.raceThreshold == null
+                ? `Lowest SoC every selected run reaches (${commonSoc}%) — no run is dropped at this value.`
+                : 'The SoC every curve starts from'}
+        />
+    );
 
     /** Composite id → its live build; null when too few of its tests reach the start. */
     const liveComposites = useMemo(() => {
         const out = {};
-        if (!compositesFromStart) return out;
+        if (!measuresFromStart) return out;
         for (const { run } of selectedComposites) {
             const members = compositeMembers[membersKey(run)];
             if (!members) continue;
-            const built = compositeFrom(members, raceActive ? raceThreshold : null);
+            const built = compositeFrom(members, raceThreshold);
             // Range from the vehicle's range source where one won, as the
             // stored curve has it (rangeAtFor); the tests' own readings otherwise.
             const sourced = new Map((runDataCache[run.id] || [])
@@ -534,7 +562,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             out[run.id] = built;
         }
         return out;
-    }, [compositesFromStart, selectedComposites, compositeMembers, raceActive, raceThreshold, runDataCache]);
+    }, [measuresFromStart, selectedComposites, compositeMembers, raceThreshold, runDataCache]);
 
     // A live composite built from tests that have no clock cannot be drawn
     // against time: it has points and no minutes. Said, with the lowest start
@@ -557,7 +585,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     // limit this is a defensible short projection; past it, it is a guess
     // wearing a measurement's clothes and the chart says so.
     const stretchedRuns = useMemo(() => {
-        if (!raceActive) return [];
+        if (!measuresFromStart) return [];
         const out = [];
         for (const vehicle of selectedVehicles) {
             for (const run of vehicle.runs || []) {
@@ -568,10 +596,10 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             }
         }
         return out;
-    }, [raceActive, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
+    }, [measuresFromStart, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
 
     const trimmedRuns = useMemo(() => {
-        if (!raceActive) return [];
+        if (!measuresFromStart) return [];
         const out = [];
         for (const vehicle of selectedVehicles) {
             for (const run of vehicle.runs || []) {
@@ -582,10 +610,10 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             }
         }
         return out;
-    }, [raceActive, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
+    }, [measuresFromStart, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
 
     const excludedRuns = useMemo(() => {
-        if (!raceActive) return [];
+        if (!measuresFromStart) return [];
         const out = [];
         for (const vehicle of selectedVehicles) {
             for (const run of vehicle.runs || []) {
@@ -596,14 +624,14 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             }
         }
         return out;
-    }, [raceActive, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
+    }, [measuresFromStart, raceThreshold, selectedVehicles, selectedRuns, runDataCache, liveComposites]);
 
     /**
-     * Returns null if the run can participate in race mode, or a short reason
-     * string if it must be excluded.  Only meaningful when raceActive is true.
+     * Returns null if the run can be drawn from the start SoC, or a short reason
+     * string if it must be left out.  Only meaningful when measuresFromStart.
      */
     const getRaceExclusionReason = (runId) => {
-        if (!raceActive) return null;
+        if (!measuresFromStart) return null;
         return alignmentExclusion(runDataCache[runId], raceThreshold);
     };
 
@@ -624,8 +652,16 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
      * vehicleRange (EPA rated miles) is used to compute on-the-fly EPA range fields.
      */
     const augmentDeltas = (data, vehicleRange) => {
-        const baseRange    = data.find(p => p.range != null)?.range ?? null;
         const baseSoc      = data.find(p => p.soc   != null)?.soc   ?? null;
+        // A start projected below a test's data has a SoC and no range
+        // (socAlignment.backProject). Its range is read back along the test's
+        // own miles per % — otherwise "added" would start at the first logged
+        // range, at a higher SoC than the start the chart claims.
+        const firstRange   = data.find(p => p.range != null);
+        const baseRange    = firstRange == null ? null
+            : firstRange.soc != null && baseSoc != null && firstRange.soc > 0 && firstRange.soc !== baseSoc
+                ? firstRange.range * baseSoc / firstRange.soc
+                : firstRange.range;
         const baseEpaRange = baseSoc != null && vehicleRange
             ? Math.round((baseSoc / 100) * vehicleRange * 10) / 10
             : null;
@@ -693,8 +729,11 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
 
         // The axes actually plotted — race mode replaces X with time.
         const plottedAxes = [raceActive ? null : chartConfig.xAxis, chartConfig.yAxis, chartConfig.y2Axis].filter(Boolean);
-        const axisFigures = new Set(plottedAxes.flatMap(a => AXIS_FIGURES[a] ?? []));
-        const plotsTestedRange = plottedAxes.some(a => a === 'range' || a === 'deltaRange');
+        const axisFigures = new Set(plottedAxes.flatMap(a =>
+            (rangeBasis === 'tested' && (a === 'rangeRate' || a === 'rangeRateHr')) ? ['capacity'] : (AXIS_FIGURES[a] ?? [])));
+        // The rate axes rest on the range basis: EPA's range, or the tested one.
+        const testedRates = rangeBasis === 'tested' && plottedAxes.some(a => a === 'rangeRate' || a === 'rangeRateHr');
+        const plotsTestedRange = testedRates || plottedAxes.some(a => a === 'range' || a === 'deltaRange');
 
         const spreadEstimates = {};   // composite id → full-context band width, filled below
         const datasets = allSelectedRuns.flatMap((run) => {
@@ -715,13 +754,22 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             // effect without refetching. Declared before getX and the point
             // mapping that read it.
             const rangeK = rangeFactorFor(run.id);
+            // The full-pack range the rate axes multiply by: the vehicle's EPA
+            // range, or the one its resolved range test gives (miles per % ×
+            // 100, corrected like the range axis). Null when no test gave one.
+            const rateRange = rangeBasis === 'epa'
+                ? vehicleRange
+                : (() => {
+                    const mps = rangeSourceFor(run.id, run)?.miPerSoc;
+                    return mps != null ? mps * 100 * rangeK : null;
+                })();
             const color = colorMap[run.id] || DEFAULT_RUN_COLOR;
 
-            // 1. Apply race-mode trim (slice from anchor; exclude if ineligible)
+            // 1. Cut at the start SoC (slice from anchor; exclude if ineligible)
             let workingData = rawData;
             let timeOffset  = 0;
             // A live composite already starts at the threshold, at minute zero.
-            if (raceActive && !live) {
+            if (measuresFromStart && !live) {
                 // Interpolates the threshold crossing rather than snapping to
                 // the next sample, so every curve is at the same SoC at t = 0
                 // even when a run is coarsely sampled — see alignSeries.
@@ -737,18 +785,32 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             // 3. X value mapper
             const getX = raceActive
                 ? (d) => (d.time != null ? Math.round((d.time - timeOffset) * 10) / 10 : null)
-                : (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.xAxis, vehicleBattery, vehicleRange), chartConfig.xAxis, rangeK), chartConfig.xAxis);
+                : (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.xAxis, vehicleBattery, rateRange), chartConfig.xAxis, rangeK), chartConfig.xAxis);
+
+            // The playback clock: minutes from the start SoC (utils/chartPlayback),
+            // negative before it. Cut at the start, that is the cut's own offset;
+            // otherwise the same interpolated crossing, the curve left whole. A
+            // test that never reaches the start runs from its own first minute.
+            const clockZero = measuresFromStart ? timeOffset
+                : (alignSeries(rawData, raceThreshold)?.offset ?? rawData.find(p => p.time != null)?.time ?? 0);
+            const clockOf = (d) => (d.time != null ? d.time - clockZero : null);
+            // What Stop at reads, whatever the X axis is: SoC (s) and range (g).
+            const stopRangeKey = axisForBasis('range', rangeBasis);
+            const stopFields = (d) => ({
+                s: d.soc ?? null,
+                g: convertAxisValue(scaleRange(getFieldValue(d, stopRangeKey, vehicleBattery, rateRange), stopRangeKey, rangeK), stopRangeKey),
+            });
 
             // 4. Y1 dataset
-            const getY = (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.yAxis, vehicleBattery, vehicleRange), chartConfig.yAxis, rangeK), chartConfig.yAxis);
+            const getY = (d) => convertAxisValue(scaleRange(getFieldValue(d, chartConfig.yAxis, vehicleBattery, rateRange), chartConfig.yAxis, rangeK), chartConfig.yAxis);
             const composite = run.composite;
             const y1Points = workingData
                 // A composite's points carry how many tests stand behind them and
                 // its test spread. An interpolated race-mode start reads n from
                 // its neighbors; a projected one has none and counts as thin.
                 .map(d => composite
-                    ? { x: getX(d), y: getY(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
-                    : { x: getX(d), y: getY(d) })
+                    ? { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d), n: d.n ?? 1, hi: d.spreadHi, lo: d.spreadLo }
+                    : { x: getX(d), y: getY(d), t: clockOf(d), ...stopFields(d) })
                 .filter(p => p.x != null && p.y != null);
             if (y1Points.length === 0) return [];
 
@@ -779,7 +841,9 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     const xs = y1Points.map(p => p.x);
                     const used = new Set((live?.tests ?? []).map(t => String(t.runId)));
                     const band = live ? spreadAlong(seriesFrom(members.filter(m => used.has(String(m.run.id))), live.start), xs) : [];
-                    edge = (key) => band.map(b => ({ x: b.x, y: key === 'spreadLo' ? b.lo : b.hi }));
+                    // The spread is read at the curve's own x's, so it takes their clock.
+                    edge = (key) => band.map((b, i) => ({ x: b.x, y: key === 'spreadLo' ? b.lo : b.hi,
+                        t: y1Points[i]?.x === b.x ? y1Points[i].t : null }));
 
                     // When the start leaves tests out, the band rests on the
                     // few that remain — two near-identical tests draw a hairline
@@ -797,7 +861,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     }
                 } else {
                     edge = (key) => workingData
-                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null }))
+                        .map(d => ({ x: getX(d), y: d[key] != null ? getY({ ...d, chargeRate: d[key] }) : null, t: clockOf(d), ...stopFields(d) }))
                         .filter(p => p.x != null);
                 }
                 const lo = edge('spreadLo');
@@ -854,7 +918,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             // 5. Y2 dataset (hidden from legend; dashed line + triangle points)
             if (chartConfig.y2Axis) {
                 const y2Points = workingData
-                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, vehicleRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis) }))
+                    .map(d => ({ x: getX(d), y: convertAxisValue(scaleRange(getFieldValue(d, chartConfig.y2Axis, vehicleBattery, rateRange), chartConfig.y2Axis, rangeK), chartConfig.y2Axis), t: clockOf(d), ...stopFields(d) }))
                     .filter(p => p.x != null && p.y != null);
                 if (y2Points.length > 0) {
                     result.push({
@@ -945,7 +1009,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
         chartInstance.current = new Chart(ctx, {
             type: 'scatter',
             data: { datasets },
-            plugins: [readout.plugin(readoutConfig), zoomStatePlugin],
+            plugins: [playback.plugins.open, readout.plugin(readoutConfig), zoomStatePlugin, playback.plugins.close],
             options: {
                 animation: false,
                 responsive: true,
@@ -1011,7 +1075,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 chartInstance.current.destroy();
             }
         };
-    }, [chartConfig, limits, selectedVehicles, runDataCache, units, isDark, colorMap, liveComposites, compositeMembers]);
+    }, [chartConfig, limits, selectedVehicles, runDataCache, units, isDark, colorMap, liveComposites, compositeMembers, measuresFromStart]);
 
     // ── The frame's caption ──────────────────────────────────────────────────
     // Computed here rather than inside the chart effect, because the frame is
@@ -1020,16 +1084,33 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     const plotTitle = useMemo(() => {
         const y = axisOptions.find(a => a.value === chartConfig.yAxis)?.label || chartConfig.yAxis;
         const x = axisOptions.find(a => a.value === chartConfig.xAxis)?.label || chartConfig.xAxis;
-        return raceActive
-            ? `${stripUnits(y)} from ${raceThreshold}% SoC`
-            : `${stripUnits(y)} vs ${stripUnits(x)}`;
-    }, [chartConfig.xAxis, chartConfig.yAxis, raceActive, raceThreshold, axisOptions]);
+        if (raceActive) return `${stripUnits(y)} from ${raceThreshold}% SoC`;
+        return `${stripUnits(y)} vs ${stripUnits(x)}`
+            // Set off by a dot: run on, "from" read as part of the X name.
+            + (measuresFromStart ? ` · from ${raceThreshold}% SoC` : '');
+    }, [chartConfig.xAxis, chartConfig.yAxis, raceActive, measuresFromStart, raceThreshold, axisOptions]);
 
     // Everything a reader needs to know what the plot was drawn under. It lives
     // in the frame, so it lives in the export — which is the whole argument for
     // the frame. A chart pasted into a thread has to answer "on what, corrected
     // how, in which units" without anyone typing a caption. The run and vehicle
     // counts lead only under Full Labels (see utils/plotCaption.js).
+    // The playback clock in the title: from the start, how long in.
+    // The title already says "from N% SoC" when the curves are cut there.
+    // Once every series has its stop marker (the square) — each at Stop at, or
+    // at its own end if it never gets there — the title says what it timed,
+    // "from 8% SoC to 80% SoC", with no time: each square carries its own.
+    const stampText = (now, st) => {
+        if (now < 0) return `${formatElapsed(-now)} before ${raceThreshold}% SoC`;
+        const stopAt = st?.extent?.placed;
+        const reached = st?.stopKey !== 'x' && st?.stopX != null && stopAt != null && now >= stopAt;
+        if (reached) {
+            const to = st.stopKey === 's' ? `${st.stopX}% SoC` : `${st.stopX} ${distanceLabel(units)} range`;
+            return `${measuresFromStart ? '' : `from ${raceThreshold}% SoC `}to ${to}`;
+        }
+        return `${measuresFromStart ? '' : `from ${raceThreshold}% SoC `}after ${formatElapsed(now)}`;
+    };
+
     const plotSubtitle = useMemo(() => {
         const runs = colorableRuns.filter(r => !isCompositeRun(r)).length;
         const vehicles = selectedVehicles.filter(
@@ -1048,16 +1129,19 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
     const fleetRuns = useMemo(() => selectedVehicles.flatMap(v => v.runs || []), [selectedVehicles]);
     const sourceEpa = useMemo(() => {
         const axes = [raceActive ? null : chartConfig.xAxis, chartConfig.yAxis, chartConfig.y2Axis].filter(Boolean);
-        const figures = new Set(axes.flatMap(a => AXIS_FIGURES[a] ?? []));
-        const testedRange = axes.some(a => a === 'range' || a === 'deltaRange')
+        const figures = new Set(axes.flatMap(a =>
+            (rangeBasis === 'tested' && (a === 'rangeRate' || a === 'rangeRateHr')) ? ['capacity'] : (AXIS_FIGURES[a] ?? [])));
+        const testedRange = axes.some(a => a === 'range' || a === 'deltaRange'
+            || (rangeBasis === 'tested' && (a === 'rangeRate' || a === 'rangeRateHr')))
             && sourceRuns.some(r => isEpaPartnerId(rangePartnersOfCharging(pairings, r.id)[0]));
         return epaCredits(selectedVehicles, { capacity: figures.has('capacity'), range: figures.has('range') || testedRange });
-    }, [raceActive, chartConfig.xAxis, chartConfig.yAxis, chartConfig.y2Axis, sourceRuns, selectedVehicles, pairings]);
+    }, [raceActive, rangeBasis, chartConfig.xAxis, chartConfig.yAxis, chartConfig.y2Axis, sourceRuns, selectedVehicles, pairings]);
     const sourceLine = useSourceLine({ runs: sourceRuns, allRuns: fleetRuns, epa: sourceEpa });
 
     // ── PNG export ───────────────────────────────────────────────────────────
     const { copyPng, copyPngBeside, copiedBeside, copied: imageCopied, preview, dismissPreview } =
         useChartPng(chartInstance, { title: plotTitle, subtitle: plotSubtitle, sources: sourceLine.text,
+            stamp: () => playbackStampText(playback, stampText),
             signature: `${selectedRuns.join(',')}|${selectedComposites.length}` });
 
     // ── Render ────────────────────────────────────────────────────────────────
@@ -1079,11 +1163,8 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 // palette. RangeChartView is rendered from HERE rather than from
                 // App, so it misses anything App hands the other charts.
                 handSet={chartConfig.handSet ?? false}
-                // Without this the Range sub-tab could never return to Hand-set:
-                // selecting it wrote chartConfig.handSet, the prop defaulted to
-                // false on the way back down, and the field snapped to the
-                // palette. RangeChartView is rendered from HERE rather than from
-                // App, so it misses anything App hands the other charts.
+                colorPicks={chartConfig.colorPicks}
+                showPoints={chartConfig.rangePoints ?? true}
                 verboseLabels={chartConfig.verboseLabels ?? false}
                 correctionMode={chartConfig.correctionMode ?? DEFAULT_READER_MODE}
                 correctionTarget={chartConfig.correctionTarget}
@@ -1125,6 +1206,14 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                             options={axisOptions}
                             axes={{ x: chartConfig.xAxis, y: chartConfig.yAxis, y2: chartConfig.y2Axis ?? null }}
                             onChange={({ x, y, y2 }) => setChartConfig({ ...chartConfig, xAxis: x, yAxis: y, y2Axis: y2 })}
+                            basis={rangeBasis}
+                            // A range axis already picked follows the basis.
+                            onBasis={(b) => setChartConfig({
+                                ...chartConfig, rangeBasis: b,
+                                xAxis: axisForBasis(chartConfig.xAxis, b),
+                                yAxis: axisForBasis(chartConfig.yAxis, b),
+                                y2Axis: axisForBasis(chartConfig.y2Axis, b),
+                            })}
                         />
                     )}
                 </div>
@@ -1132,36 +1221,26 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 {/* Alignment is a property of the time axis, so it belongs with
                     the axis selectors rather than in a panel below the chart
                     that had to be found and switched on. It sits under them and
-                    indented: it modifies X, it is not a fourth axis. */}
-                {isTimeAxis && (
-                    <div className={`race-mode${chartConfig.alignRaw ? '' : ' is-on'}`}>
-                        <label className="race-mode-switch" title="Shift every run so the chosen SoC lands at t = 0, making the curves comparable. Off, each run starts at its own zero.">
-                            <input
-                                type="checkbox"
-                                checked={!chartConfig.alignRaw}
-                                onChange={e => setChartConfig({ ...chartConfig, alignRaw: !e.target.checked })}
-                            />
-                            <span className="race-mode-track" aria-hidden="true" />
-                            <span className="race-mode-label">Race mode</span>
-                        </label>
+                    indented: it modifies X, it is not a fourth axis. An "… Added"
+                    axis always measures from the start, so it shows the start
+                    alone — no switch, as there is nothing to turn off. */}
+                {(isTimeAxis || plotsAdded) && (
+                    <div className={`race-mode${measuresFromStart ? ' is-on' : ''}`}>
+                        {isTimeAxis ? (
+                            <label className="race-mode-switch" title="Shift every run so the chosen SoC lands at t = 0, making the curves comparable. Off, each run starts at its own zero.">
+                                <input
+                                    type="checkbox"
+                                    checked={!chartConfig.alignRaw}
+                                    onChange={e => setChartConfig({ ...chartConfig, alignRaw: !e.target.checked })}
+                                />
+                                <span className="race-mode-track" aria-hidden="true" />
+                                <span className="race-mode-label">Race mode</span>
+                            </label>
+                        ) : (
+                            <span className="race-mode-label">Added from</span>
+                        )}
                         <span className="race-mode-start">
-                            {/* Cleared, it follows the data again (commonSoc). */}
-                            <NumberInput
-                                id="align-soc"
-                                min={0} max={100} integer allowEmpty
-                                value={chartConfig.raceThreshold ?? commonSoc}
-                                placeholder={commonSoc != null ? String(commonSoc) : '10'}
-                                onChange={v => setChartConfig({ ...chartConfig, raceThreshold: v })}
-                                disabled={chartConfig.alignRaw}
-                                className="form-input soc-input"
-                                title={commonSoc != null && chartConfig.raceThreshold == null
-                                    ? `Lowest SoC every selected run reaches (${commonSoc}%) — no run is dropped at this value.`
-                                    : 'The SoC every run is shifted to line up on'}
-                            />
-                            {/* "% start" rather than "Align start at: … % SoC".
-                                The switch beside it already says what is being
-                                aligned, so the field only has to say what its
-                                number IS. */}
+                            {startField}
                             <span className="race-mode-unit">% start</span>
                         </span>
                     </div>
@@ -1277,7 +1356,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                         return (
                             <>
                                 {exclusionReason && (
-                                    <span className="badge-status is-warning" title={`Hidden in race mode: ${exclusionReason}`}>
+                                    <span className="badge-status is-warning" title={`Left out at the start SoC: ${exclusionReason}`}>
                                         ⚠ excluded
                                     </span>
                                 )}
@@ -1303,7 +1382,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 The selector carries a badge, but that only helps someone who
                 opens the selector — and a screenshot shows neither. A chart
                 silently missing a car is the failure worth designing against. */}
-            {raceActive && (excludedRuns.length > 0 || stretchedRuns.length > 0) && (
+            {measuresFromStart && (excludedRuns.length > 0 || stretchedRuns.length > 0) && (
                 <div className="roadtrip-warning mb-3">
                     {excludedRuns.map(({ name, reason }) => (
                         <p key={name}>⚠ {name}: not aligned — {reason}</p>
@@ -1315,12 +1394,12 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     ))}
                     {excludedRuns.length > 0 && (
                         <p className="text-xs mt-1">
-                            Lower “Align start at” to include them, or switch to raw test time.
+                            Lower the start to include them{raceActive ? ', or switch to raw test time' : ''}.
                         </p>
                     )}
                     {stretchedRuns.length > 0 && (
                         <p className="text-xs mt-1">
-                            Raise “Align start at” to stay inside the measured data.
+                            Raise the start to stay inside the measured data.
                         </p>
                     )}
                 </div>
@@ -1331,18 +1410,15 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 is drawn from that test alone, dotted),
                 and a test that begins above it is left out of the mean. Named
                 for the same reason as the runs above — a screenshot shows
-                neither the selector nor the ⓘ. Outside race mode each
-                composite has its own start, so every one is said. */}
+                neither the selector nor the ⓘ. */}
             {selectedComposites.some(({ run }) => liveComposites[run.id] === null) && (
                 <div className="roadtrip-warning mb-3">
                     {selectedComposites.filter(({ run }) => liveComposites[run.id] === null).map(({ run }) => (
                         <p key={run.id}>
-                            ⚠ {run.name}: {raceActive
-                                ? `none of its tests reach ${raceThreshold}%`
-                                : `fewer than ${COMPOSITE_MIN_TESTS} of its tests can be read`} — not drawn
+                            ⚠ {run.name}: none of its tests reach {raceThreshold}% — not drawn
                         </p>
                     ))}
-                    {raceActive && <p className="text-xs mt-1">Lower the start to include it.</p>}
+                    <p className="text-xs mt-1">Lower the start to include it.</p>
                 </div>
             )}
             {noClockComposites.length > 0 && (
@@ -1362,7 +1438,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                 const yUnit = (axisOptions.find(o => o.value === chartConfig.yAxis)?.label ?? '').match(/\(([^)]*)\)\s*$/)?.[1] ?? '';
                 const said = selectedComposites
                     .map(({ run }) => ({ run, live: liveComposites[run.id] }))
-                    .filter(({ live }) => live && (!raceActive || live.left.length > 0));
+                    .filter(({ live }) => live && live.left.length > 0);
                 if (!said.length) return null;
                 return (
                     <p className="text-xs text-meta mb-2">
@@ -1388,7 +1464,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             {/* Points held back from the plot, said plainly. A chart quietly
                 missing its first samples is the same failure as one quietly
                 missing a car. */}
-            {raceActive && trimmedRuns.length > 0 && (
+            {measuresFromStart && trimmedRuns.length > 0 && (
                 <p className="text-xs text-meta mb-2"
                    title="A session opens with the charger and the BMS negotiating power upward, below what the car can take. Those samples describe the plug rather than the car, and they only appear in runs whose logging started at plug-in — so comparing with them in place penalizes exactly those runs.">
                     Opening charge ramp excluded from{' '}
@@ -1401,6 +1477,7 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
             <PlotFrame
                 title={plotTitle}
                 subtitle={plotSubtitle}
+                stamp={<PlaybackStamp playback={playback} text={stampText} />}
                 sourceLine={sourceLine}
                 preview={preview}
                 onDismissPreview={dismissPreview}
@@ -1420,6 +1497,23 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                     {readout.overlay}
                 </div>
             </PlotFrame>
+
+            {selectedRuns.length > 0 && (
+                <PlaybackControl playback={playback} chartRef={chartInstance}
+                    stopOptions={[
+                        { key: 's', name: 'SoC', unit: '%', xAxis: 'soc', fallback: 80 },
+                        { key: 'g', name: 'Range', unit: distanceLabel(units), xAxis: axisForBasis('range', rangeBasis), fallback: null },
+                    ]}
+                    xAxis={raceActive ? 'time' : chartConfig.xAxis}
+                    // Only where the X axis is a level of charge: on Time, Race mode
+                    // owns the start; on a rate or an Added axis there is none to set.
+                    startField={!raceActive && (chartConfig.xAxis === 'soc' || chartConfig.xAxis === axisForBasis('range', rangeBasis)) ? <>
+                        <span className="text-label">Playback from</span>
+                        {startField}
+                        <span className="race-mode-unit">% start</span>
+                    </> : null}
+                    minSpeed={10} maxSpeed={1000} defaultSpeed={200} />
+            )}
 
             {!presentationMode && (
                 <ZoomHint onReset={resetZoom} />
@@ -1450,6 +1544,14 @@ export default function ChargingView({ vehicles, selectedVehicleIds, chartConfig
                                   ? ' — the lowest SoC every selected run reaches.'
                                   : '.')
                             : 'Raw logger time: each run starts at zero whatever SoC it began at, so the curves are not directly comparable.'}
+                    </p>
+                )}
+                {!isTimeAxis && plotsAdded && (
+                    <p className="mt-2 text-xs status-text is-info">
+                        {`Added is measured from ${raceThreshold}% SoC on every curve`
+                          + (chartConfig.raceThreshold == null && commonSoc != null
+                              ? ' — the lowest SoC every selected run reaches.'
+                              : '.')}
                     </p>
                 )}
             </div>}

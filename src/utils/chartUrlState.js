@@ -18,6 +18,11 @@
  * ── What the query holds, by mode ────────────────────────────────────────────
  *   every chart   tab m v  raw rt  line pts cspread aspread  corr c_spd c_tmp
  *                 c_alt c_acc  pairs
+ *   sk            the settings key (utils/settingsKey.js): how the chart
+ *                 draws, packed — the palette, session bases (vb) and hand-set
+ *                 picks (col, only while hand-set is in force), labels, test
+ *                 spread, routing overrides, and the Performance, Size and
+ *                 Weekly Plan views' controls. Read the same unpacked.
  *   axis limits   ax (utils/axisLimits.js) for the five modes that have them
  *                 — charging range roadtrip perfcurve epacurves. The
  *                 xn xx yn yx y2n y2x of links written before #478 are still read.
@@ -25,12 +30,18 @@
  *   range         r (the plotted tests), rc (chart type), eff (efficiency unit)
  *   compare       cmp_soc cmp_mins cmp_mi  cmp_o (orientation)  cmp_sel (the
  *                 plotted pairs)
- *   roadtrip      rt_*
+ *   roadtrip      rt_*, and rt_r (the plotted pairs)
  *   optimizer     rt_* and rt_otd rt_oc rt_bp rt_osn rt_osx (its own distance,
  *                 chart, best-plan switch and the speeds the best plan may use). A roadtrip link whose rt_xa is a sweep
  *                 (written before the optimizer had its own tab) opens here.
  *   specs         sf (the field charted)
  *   specscatter   scx scy
+ *   chargevrange  scx scy (its own two, chartConfig.chargeRangeX/Y); ss=sel
+ *                 where it plots the selection (All is its default)
+ *   specsize      sv sa se sd (view, written only when not side; what the side view
+ *                 lines up on, only when not the front bumper; what the front and rear
+ *                 views line up on, only when not the centerline; photos or outlines)
+ *   drivecharger  hc (the chart: written only for 'time', absent is the cost chart)
  *   epacurves     epa_ya epa_m epa_ov
  *   specstable    vt_* (carried over, written by the table itself) and filters
  *
@@ -47,19 +58,28 @@
  */
 import { ALL_CHART_MODES, DEFAULT_CHART_MODE, categoryForMode } from '../constants/chartNav';
 import { decodeCorrection, encodeCorrection } from './correctionSettings';
-import { encodePairings, decodePairings } from './pairings';
-import { isChargingAxis } from './chargingAxes';
+import { encodePairings, decodePairings, parsePairKey } from './pairings';
+import { isChargingAxis, axisForBasis, basisOfAxes } from './chargingAxes';
 import {
     AXIS_LIMITS_PARAM, axisLimitsOf, axisLimitsOfLink, encodeAxisLimits, hasAxisLimits, withAxisLimits,
 } from './axisLimits';
 import { encodeVehicleFilters } from './vehicleFilters';
+import { specScopeOf, SPEC_CHART_MODES } from './specChart';
 import { VEHICLE_TABLE_PARAM_PREFIX, encodeAssumptionParams } from './vehicleTable';
 import {
     DEFAULT_RANGE_CHART_TYPE, DEFAULT_EFFICIENCY_UNIT, DEFAULT_COMPARE_ORIENTATION,
     defaultCompareConfig, defaultRoadTripConfig,
 } from './chartDefaults';
 import { encodeShortLink } from './shortLink';
-import { COST_TO_DRIVE_PARAM, encodeCostToDriveKey } from './costToDriveKey';
+import {
+    SIZE_ANCHORS, SIZE_VIEWS, SIZE_DRAWS, DEFAULT_SIZE_ANCHOR, DEFAULT_SIZE_VIEW, DEFAULT_SIZE_DRAW,
+    SIZE_END_ANCHORS, DEFAULT_SIZE_END_ANCHOR,
+} from '../constants/sizeChart';
+import { COST_TO_DRIVE_PARAM, encodeCostToDriveKey, encodeGasCarKey } from './costToDriveKey';
+import { encodeColorMap, decodeColorMap, picksFor, withPicks, vehicleSetKey } from './colorPicks';
+import {
+    SETTINGS_KEY_PARAM, writeSettings, readSettings, mergeSettings, encodeSettingsKey, openSettingsKey, keepPlotted,
+} from './settingsKey';
 
 // The defaults live with the rest of a fresh page's settings (chartDefaults.js);
 // re-exported because the views have always found them here.
@@ -67,6 +87,34 @@ export { DEFAULT_RANGE_CHART_TYPE, DEFAULT_EFFICIENCY_UNIT, DEFAULT_COMPARE_ORIE
 
 /** Road Trip X axes that are sweeps: Trip Optimizer's charts since it got its own tab. */
 const ROAD_TRIP_SWEEPS = ['speed', 'tripDist'];
+
+/** Charging Speeds' charts: the cost per month, or the minutes of fast charging. */
+export const HOME_CHARGER_CHARTS = ['cost', 'time'];
+export const DEFAULT_HOME_CHARGER_CHART = 'cost';
+
+/** The one chart mode that draws no series, so has no colors to carry. */
+export const colorsMode = mode => mode !== 'specstable';
+
+/**
+ * Every id on the chart, as strings: the vehicles, and the tests, pairs or EPA
+ * curves this chart plots. A pair key brings its tests too, since a chart's
+ * colors are keyed on its range test. The settings key writes only the part of
+ * a setting that names one of these, so a link carries nothing for a row that
+ * was unticked or a vehicle that was removed.
+ */
+function plottedIdsOf(chartMode, { chartConfig, selectedVehicles, roadTripConfig, compareConfig, epaConfig }) {
+    const ids = [...selectedVehicles];
+    if (chartMode === 'charging' || chartMode === 'range') ids.push(...(chartConfig.selectedRuns ?? []));
+    const pairs = chartMode === 'roadtrip' || chartMode === 'optimizer' ? roadTripConfig?.selected
+        : chartMode === 'compare' ? compareConfig?.selected
+        : null;
+    for (const key of pairs ?? []) {
+        const { rangeRunId, chargingRunId } = parsePairKey(key);
+        ids.push(key, rangeRunId, chargingRunId);
+    }
+    if (chartMode === 'epacurves') ids.push(...(epaConfig?.selectedMappings ?? []));
+    return new Set(ids.filter(id => id != null).map(String));
+}
 
 /** Trip Optimizer's charts. */
 export const OPTIMIZER_CHARTS = ['speed', 'tripDist', 'map'];
@@ -142,10 +190,16 @@ const idList = raw => (raw?.split(',').filter(Boolean) || []).map(idOf);
  *   none of its keys so an untouched mode keeps its defaults.
  */
 export function parseChartUrl(search) {
-    const p = new URLSearchParams(search ?? '');
+    const p = openSettingsKey(search);
+    const settings = readSettings(p);
 
     const rangeChartType = p.get('rc');
     const effUnit = p.get('eff');
+    const homeChart = p.get('hc');
+    const sizeView = p.get('sv');
+    const sizeAnchor = p.get('sa');
+    const sizeEndAnchor = p.get('se');
+    const sizeDraw = p.get('sd');
     // A stale or hand-edited ?m= would otherwise fall through to the charging
     // chart with no indication why.
     const linkedMode = ALL_CHART_MODES.includes(p.get('m')) ? p.get('m') : DEFAULT_CHART_MODE;
@@ -160,6 +214,7 @@ export function parseChartUrl(search) {
         xAxis:         p.get('x')  || null,
         yAxis:         p.get('y')  || null,
         y2Axis:        p.get('y2') || null,
+        rangeBasis:    p.get('rb') === 'epa' ? 'epa' : p.get('rb') === 'tested' ? 'tested' : null,
         alignRaw:      p.get('raw') === '1',
         raceThreshold: p.get('rt')  ? Number(p.get('rt'))  : null,
         // The limits of the chart this link opens: all six, defaults filled in,
@@ -174,12 +229,21 @@ export function parseChartUrl(search) {
         scatterXField: p.get('scx') || null,
         scatterYField: p.get('scy') || null,
         specsField:    p.get('sf')  || null,
-        specScope:     p.get('ss') === 'all' ? 'all' : null,
+        specScope:     ({ all: 'all', sel: 'selection' })[p.get('ss')] ?? null,
         // An unknown value is dropped, not applied: the view would otherwise
         // be handed a chart type it has no entry for.
         rangeChartType: RANGE_CHART_TYPES.includes(rangeChartType) ? rangeChartType : null,
         effUnit:        EFFICIENCY_UNITS.includes(effUnit) ? effUnit : null,
+        homeChargerChart: HOME_CHARGER_CHARTS.includes(homeChart) ? homeChart : null,
+        sizeView:   SIZE_VIEWS.some(v => v.key === sizeView) ? sizeView : null,
+        sizeAnchor: SIZE_ANCHORS.some(a => a.key === sizeAnchor) ? sizeAnchor : null,
+        sizeEndAnchor: SIZE_END_ANCHORS.some(a => a.key === sizeEndAnchor) ? sizeEndAnchor : null,
+        sizeDraw:   SIZE_DRAWS.some(d => d.key === sizeDraw) ? sizeDraw : null,
         correction:    decodeCorrection(p.toString()),
+        // How it draws (the settings key), as a chartConfig fragment.
+        settings:      settings.chart,
+        vehicleBases:  p.has('vb') ? decodeColorMap(p.get('vb')) : null,
+        colorPicks:    p.has('col') ? decodeColorMap(p.get('col')) : null,
     };
 
     // Charge Stop
@@ -208,12 +272,15 @@ export function parseChartUrl(search) {
         ...(p.get('rt_bp') === '1' && { bestPlan: true }),
         ...(p.get('rt_tw') === '1' && { towingMode: true }),
         ...readParams(p, TOWING_PARAMS),
+        // Pair keys ('70::12'), so they stay strings.
+        ...(p.get('rt_r') && { selected: p.get('rt_r').split(',').filter(Boolean) }),
+        ...settings.roadTrip,
     };
     // The sweep was its X axis; on the optimizer it is the chart, above.
     if (sweepLink) delete roadTrip.xAxis;
 
     // Modeled Efficiency · selected vehicles
-    const epa = {};
+    const epa = { ...settings.epa };
     if (p.get('epa_ya')) epa.yAxis = p.get('epa_ya');
     const epaOv = p.get('epa_ov');
     if (epaOv === 'corrected' || epaOv === 'uncorrected') epa.overlay = epaOv;
@@ -239,6 +306,22 @@ export function parseChartUrl(search) {
 }
 
 /**
+ * A spec chart link's column(s) and scope, put where its mode keeps them
+ * (SPEC_CHART_MODES): `sf` / `scx` `scy` and `ss` are one set of parameters
+ * for all three. A link names its scope either way: absent is the mode's own.
+ */
+function specChartConfigOfLink(s) {
+    const m = SPEC_CHART_MODES[s.chartMode];
+    if (!m) return {};
+    return {
+        ...(m.kind === 'bar' && s.specsField && { [m.field]: s.specsField }),
+        ...(m.kind === 'scatter' && s.scatterXField && { [m.x]: s.scatterXField }),
+        ...(m.kind === 'scatter' && s.scatterYField && { [m.y]: s.scatterYField }),
+        [m.scopeKey]: s.specScope,
+    };
+}
+
+/**
  * A chart's settings with a link's laid over them: the one place that knows
  * which parsed fields win. App applies a link's state through it once the data
  * has loaded, and a featured comparison applies a chart's through it onto the
@@ -251,16 +334,22 @@ export function parseChartUrl(search) {
  *
  * @param {object} chart  `parseChartUrl(...).chart`
  * @param {object} base   the chartConfig to lay it over
+ * @param {Array}  [vehicleIds]  the vehicles the link selects
+ *   (`vehicleIdsOfLink`): its hand-set picks are kept for that set
  */
-export function chartConfigFromParsed(chart, base) {
+export function chartConfigFromParsed(chart, base, vehicleIds = []) {
     const s = chart;
-    return {
+    // A link without `rb` is an older one: it meant EPA only if it plotted an
+    // EPA range axis.
+    const basis = s.rangeBasis ?? basisOfAxes([s.xAxis, s.yAxis, s.y2Axis].filter(Boolean));
+    const out = {
         ...base,
         // An axis the chart no longer offers (Temperature, Frame) is left at
         // what `base` has, so an old link or saved comparison still opens.
-        ...(isChargingAxis(s.xAxis)  && { xAxis: s.xAxis }),
-        ...(isChargingAxis(s.yAxis)  && { yAxis: s.yAxis }),
-        ...(isChargingAxis(s.y2Axis) && { y2Axis: s.y2Axis }),
+        ...(isChargingAxis(s.xAxis)  && { xAxis: axisForBasis(s.xAxis, basis) }),
+        ...(isChargingAxis(s.yAxis)  && { yAxis: axisForBasis(s.yAxis, basis) }),
+        ...(isChargingAxis(s.y2Axis) && { y2Axis: axisForBasis(s.y2Axis, basis) }),
+        rangeBasis: basis,
         ...(s.runIds.length > 0 && (s.chartMode === 'charging' || s.chartMode === 'range') && { selectedRuns: s.runIds }),
         alignRaw:      s.alignRaw,
         raceThreshold: s.raceThreshold,
@@ -271,15 +360,29 @@ export function chartConfigFromParsed(chart, base) {
         showPoints:    s.showPoints ?? false,
         compositeSpread: s.compositeSpread ?? true,
         addedSpread:     s.addedSpread ?? false,
-        ...(s.scatterXField && { scatterXField: s.scatterXField }),
-        ...(s.scatterYField && { scatterYField: s.scatterYField }),
-        ...(s.specsField    && { specsField: s.specsField }),
-        // A link names its scope either way: absent means the selection.
-        ...((s.chartMode === 'specs' || s.chartMode === 'specscatter') && { specScope: s.specScope ?? 'selection' }),
+        ...specChartConfigOfLink(s),
         ...(s.rangeChartType && { rangeChartType: s.rangeChartType }),
         ...(s.effUnit       && { effUnit: s.effUnit }),
+        // A link names its chart either way: absent means the cost chart.
+        ...(s.chartMode === 'drivecharger' && { homeChargerChart: s.homeChargerChart ?? DEFAULT_HOME_CHARGER_CHART }),
+        // A link names its view, alignment and draw either way: absent means the defaults.
+        ...(s.chartMode === 'specsize' && {
+            sizeView: s.sizeView ?? DEFAULT_SIZE_VIEW, sizeAnchor: s.sizeAnchor ?? DEFAULT_SIZE_ANCHOR,
+            sizeDraw: s.sizeDraw ?? DEFAULT_SIZE_DRAW, sizeEndAnchor: s.sizeEndAnchor ?? DEFAULT_SIZE_END_ANCHOR,
+        }),
         correctionMode:   s.correction.mode,
         correctionTarget: s.correction.target,
+    };
+    // How it draws: what the link names, over what `base` has. Hand-set is in
+    // force exactly when the link carries picks, which are this chart's, for
+    // the link's vehicles; the other charts' picks stay as they were.
+    return {
+        ...mergeSettings(out, s.settings),
+        ...(s.vehicleBases && { vehicleBases: s.vehicleBases }),
+        handSet: !!s.colorPicks,
+        ...(s.colorPicks && {
+            colorPicks: withPicks(base.colorPicks, s.chartMode, vehicleSetKey(vehicleIds), () => s.colorPicks),
+        }),
     };
 }
 
@@ -347,6 +450,7 @@ export function buildChartParams({
         p.set('x', chartConfig.xAxis);
         p.set('y', chartConfig.yAxis);
         if (chartConfig.y2Axis)               p.set('y2',   chartConfig.y2Axis);
+        if (chartConfig.rangeBasis === 'epa') p.set('rb',   'epa');
     }
     if (chartConfig.alignRaw)                 p.set('raw', '1');
     if (chartConfig.raceThreshold != null)    p.set('rt',   String(chartConfig.raceThreshold));
@@ -365,10 +469,22 @@ export function buildChartParams({
     // One correction for every chart and the table, so written for every mode.
     for (const [key, value] of encodeCorrection({ mode: chartConfig.correctionMode, target: chartConfig.correctionTarget })) p.set(key, value);
 
+
     // Range & Efficiency
     if (chartMode === 'range') {
         if (chartConfig.rangeChartType && chartConfig.rangeChartType !== DEFAULT_RANGE_CHART_TYPE) p.set('rc', chartConfig.rangeChartType);
         if (chartConfig.effUnit && chartConfig.effUnit !== DEFAULT_EFFICIENCY_UNIT) p.set('eff', chartConfig.effUnit);
+    }
+
+    // Charging Speeds' chart: the minutes view only; absent is the cost chart.
+    if (chartMode === 'drivecharger' && chartConfig.homeChargerChart === 'time') p.set('hc', 'time');
+
+    // The Size chart's view, alignment and draw, each only off its default.
+    if (chartMode === 'specsize') {
+        if (chartConfig.sizeView && chartConfig.sizeView !== DEFAULT_SIZE_VIEW) p.set('sv', chartConfig.sizeView);
+        if (chartConfig.sizeAnchor && chartConfig.sizeAnchor !== DEFAULT_SIZE_ANCHOR) p.set('sa', chartConfig.sizeAnchor);
+        if (chartConfig.sizeDraw && chartConfig.sizeDraw !== DEFAULT_SIZE_DRAW) p.set('sd', chartConfig.sizeDraw);
+        if (chartConfig.sizeEndAnchor && chartConfig.sizeEndAnchor !== DEFAULT_SIZE_END_ANCHOR) p.set('se', chartConfig.sizeEndAnchor);
     }
 
     // Charge Stop
@@ -388,6 +504,9 @@ export function buildChartParams({
     if (chartMode === 'roadtrip' || chartMode === 'optimizer') {
         const defaults = defaultRoadTripConfig();
         writeParams(p, ROAD_TRIP_PARAMS, roadTripConfig, defaults);
+        // The ticked rows. Left out, a link plotted each vehicle's default
+        // range test alone, whatever the sender had ticked.
+        if (roadTripConfig.selected?.length) p.set('rt_r', roadTripConfig.selected.join(','));
         if (chartMode === 'optimizer') {
             writeParams(p, OPTIMIZER_PARAMS, roadTripConfig, defaults);
             writeParams(p, OPTIMIZER_CHART_PARAM, roadTripConfig, defaults);
@@ -399,11 +518,13 @@ export function buildChartParams({
         }
     }
 
-    // The spec chart's column, and the scatter's two (table column keys)
-    if (chartMode === 'specs' && chartConfig.specsField) p.set('sf', chartConfig.specsField);
-    if (chartMode === 'specscatter') {
-        if (chartConfig.scatterXField) p.set('scx', chartConfig.scatterXField);
-        if (chartConfig.scatterYField) p.set('scy', chartConfig.scatterYField);
+    // The spec chart's column, and a scatter's two (table column keys), from
+    // wherever the mode keeps them (specChart.js SPEC_CHART_MODES).
+    const specMode = SPEC_CHART_MODES[chartMode];
+    if (specMode?.kind === 'bar' && chartConfig[specMode.field]) p.set('sf', chartConfig[specMode.field]);
+    if (specMode?.kind === 'scatter') {
+        if (chartConfig[specMode.x]) p.set('scx', chartConfig[specMode.x]);
+        if (chartConfig[specMode.y]) p.set('scy', chartConfig[specMode.y]);
     }
 
     // Modeled Efficiency · selected vehicles
@@ -418,12 +539,16 @@ export function buildChartParams({
 
     // The spec chart plots the table's calculated columns, so a link to it
     // carries the assumptions behind them (the table's own `vt_` ones, #450).
-    if (chartMode === 'specs' || chartMode === 'specscatter') {
+    if (specMode) {
         for (const [key, value] of encodeAssumptionParams(chartConfig.assumptions)) p.set(key, value);
         // Plotting every vehicle the filters leave, rather than the selection:
         // the link carries the filters that decide which (#450).
-        if (chartConfig.specScope === 'all') {
-            p.set('ss', 'all');
+        // Written only where it is not the mode's own (`ss=all` on the
+        // Specifications charts, `ss=sel` on Charge vs Range); the filters
+        // whenever it plots All.
+        const scope = specScopeOf(chartConfig, chartMode);
+        if (scope !== specScopeOf({}, chartMode)) p.set('ss', scope === 'all' ? 'all' : 'sel');
+        if (scope === 'all') {
             for (const [key, value] of encodeVehicleFilters(vehicleFilters)) p.set(key, value);
         }
     }
@@ -435,6 +560,15 @@ export function buildChartParams({
         if (key) p.set(COST_TO_DRIVE_PARAM, key);
     }
 
+    // Road Trip and Trip Optimizer draw the gas car Cost & Time prices, so a
+    // link to them carries it: the picked car and anything set on it, in the
+    // same `cd` key and only the car's part of it (#555). Written only when it
+    // is not the default car, so an untouched chart keeps its short link.
+    if ((chartMode === 'roadtrip' || chartMode === 'optimizer') && costToDrive) {
+        const key = encodeGasCarKey(costToDrive);
+        if (key) p.set(COST_TO_DRIVE_PARAM, key);
+    }
+
     // The vehicle table writes its own columns, sort and filters (vt_*);
     // carry them over rather than wiping them on every selection change.
     if (chartMode === 'specstable') {
@@ -443,6 +577,24 @@ export function buildChartParams({
         }
         // Vehicles & Specs' filters, the same parameters Cards and List write (#338).
         for (const [key, value] of encodeVehicleFilters(vehicleFilters)) p.set(key, value);
+    }
+
+    // How the chart draws, packed in the settings key (utils/settingsKey.js).
+    // Written last, so the readable parameters lead the address.
+    if (colorsMode(chartMode)) {
+        const settings = new URLSearchParams();
+        const plotted = plottedIdsOf(chartMode, { chartConfig, selectedVehicles, roadTripConfig, compareConfig, epaConfig });
+        writeSettings(settings, chartMode, { chart: chartConfig, roadTrip: roadTripConfig, epa: epaConfig }, plotted);
+        // The bases asked of the selected vehicles, and this chart's picks for
+        // this vehicle set while hand-set is in force (utils/colorPicks.js).
+        const bases = encodeColorMap(chartConfig.vehicleBases, selectedVehicles);
+        if (bases) settings.set('vb', bases);
+        if (chartConfig.handSet) {
+            const picks = encodeColorMap(keepPlotted(picksFor(chartConfig.colorPicks, chartMode, vehicleSetKey(selectedVehicles)), plotted));
+            if (picks) settings.set('col', picks);
+        }
+        const key = encodeSettingsKey(settings);
+        if (key) p.set(SETTINGS_KEY_PARAM, key);
     }
 
     return p;
@@ -460,12 +612,21 @@ export function buildChartParams({
  * @returns {string}
  */
 export function withDefaultsWrittenOut(search) {
-    const p = new URLSearchParams(search ?? '');
+    // Flat: the settings key opened out, so the short link packs its
+    // parameters beside the rest rather than a key inside a key, and a featured
+    // comparison stores them where a curator can read them.
+    const p = openSettingsKey(search);
     const fill = (table, defaults) => {
         for (const [param, key] of table) if (!p.has(param)) p.set(param, String(defaults[key]));
     };
     const mode = p.get('m');
     if (mode === 'compare') fill(COMPARE_PARAMS, defaultCompareConfig());
+    if (mode === 'specsize') {
+        if (!p.has('sv')) p.set('sv', DEFAULT_SIZE_VIEW);
+        if (!p.has('sa')) p.set('sa', DEFAULT_SIZE_ANCHOR);
+        if (!p.has('sd')) p.set('sd', DEFAULT_SIZE_DRAW);
+        if (!p.has('se')) p.set('se', DEFAULT_SIZE_END_ANCHOR);
+    }
     if (mode === 'roadtrip' || mode === 'optimizer') {
         const defaults = defaultRoadTripConfig();
         // An old Road Trip link on a sweep axis opens the optimizer; writing

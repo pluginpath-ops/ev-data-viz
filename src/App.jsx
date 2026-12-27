@@ -18,7 +18,7 @@ import WeeklyPlanView from './components/costToDrive/WeeklyPlanView';
 import HomeChargerView from './components/costToDrive/HomeChargerView';
 import YourDrivingPage from './components/costToDrive/YourDrivingPage';
 import { DEFAULT_COST_TO_DRIVE } from './constants/costToDrive';
-import { decodeCostToDriveKey, normalizeCostToDrive } from './utils/costToDriveKey';
+import { decodeCostToDriveKey, normalizeCostToDrive, withGasCarOf } from './utils/costToDriveKey';
 import PopoutView from './components/PopoutView';
 import VehicleTable from './components/VehicleTable';
 import { testHref } from './utils/testDetails';
@@ -39,6 +39,7 @@ import { flipSeason, skippedCount } from './utils/setupWizard';
 import { readSetupReview, writeSetupReview } from './utils/setupWizardStorage';
 import { parseChartUrl, buildChartParams, chartConfigFromParsed, vehicleIdsOfLink, chartQueryString } from './utils/chartUrlState';
 import SpecChart from './components/SpecChart';
+import SizeChart from './components/sizechart/SizeChart';
 import EpaCurvesView from './components/EpaCurvesView';
 import PerformanceCompareView from './components/PerformanceCompareView';
 import PerformanceCurveView from './components/PerformanceCurveView';
@@ -50,6 +51,7 @@ import { DEFAULT_CHART_MODE, ALL_CHART_MODES, TOP_CHART_CATEGORIES, categoryForM
 import { NavigationContext } from './context/NavigationContext';
 import { platformHref } from './utils/platforms';
 import { decodeVehicleFilters, encodeVehicleFilters, EMPTY_VEHICLE_FILTERS } from './utils/vehicleFilters';
+import { isSpecChartMode } from './utils/specChart';
 import ReferenceSection, { REFERENCE_SUBTABS, DEFAULT_REFERENCE_SUBTAB, referenceSubtabFromParam } from './components/reference/ReferenceSection';
 import { prunePairings } from './utils/pairings';
 import { isEpaPartnerId } from './utils/rangeSource';
@@ -144,6 +146,7 @@ export default function App() {
         updateVehicleSpecs,
         specCustomFieldSuggestions,
         copyRunToVehicle,
+        moveRunToVehicle,
         units,
         toggleUnits,
     } = useAppContext();
@@ -293,8 +296,11 @@ export default function App() {
     // the tab returns there rather than to its first item (#338).
     const lastModeUnderTab = useRef({});
     // A vehicle's page is the last place under Vehicles & Specs while it shows.
+    // The last page shown that was not a vehicle's, for Close vehicle to return to.
+    const lastPageBeforeVehicle = useRef(null);
     useEffect(() => {
         if (view === 'runs') lastModeUnderTab.current.vehicles = 'runs';
+        else lastPageBeforeVehicle.current = view;
     }, [view]);
     // Cards or List (#338): a sub-nav item now, so App owns it.
     // ?tab=vehicles&sub=list|lineage; Cards is the default and writes no `sub`.
@@ -354,8 +360,8 @@ export default function App() {
     };
 
     const { isPopout, sendState } = useChartSync({
-        chartMode, chartConfig, selectedVehicles, compareConfig, roadTripConfig, epaConfig, pairings, epaExplorer, costToDrive,
-        setChartMode, setChartConfig, setVehicleSelection, setCompareConfig, setRoadTripConfig, setEpaConfig, setPairings, setEpaExplorer, setCostToDrive,
+        chartMode, chartConfig, selectedVehicles, compareConfig, roadTripConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters,
+        setChartMode, setChartConfig, setVehicleSelection, setCompareConfig, setRoadTripConfig, setEpaConfig, setPairings, setEpaExplorer, setCostToDrive, setVehicleFilters,
     });
 
     // The featured comparisons (#448), loaded once here so Home and the editor
@@ -475,6 +481,13 @@ export default function App() {
         setRoadTripConfig(state.roadTripConfig);
         setEpaConfig(state.epaConfig);
         setPairings(state.pairings);
+        // Cost & Time's charts are priced from the saved week; Road Trip and
+        // Trip Optimizer time the saved gas car. Any other chart leaves the
+        // reader's own settings alone.
+        if (state.view === 'cost') setCostToDrive(state.costToDrive);
+        else if (state.chartMode === 'roadtrip' || state.chartMode === 'optimizer') {
+            setCostToDrive(prev => withGasCarOf(prev, state.costToDrive));
+        }
         setView(state.view);
         window.scrollTo(0, 0);
     }, [vehicles, setVehicleSelection, setVehicleFilters]);
@@ -613,11 +626,13 @@ export default function App() {
     /**
      * Close the opened vehicle (#338): it leaves the header, Vehicles & Specs
      * stops returning to it, and if its page is showing, the reader goes back
-     * to Vehicles & Specs.
+     * to the page they opened it from.
      */
     const closeVehicle = () => {
         if (lastModeUnderTab.current.vehicles === 'runs') lastModeUnderTab.current.vehicles = null;
-        if (view === 'runs') navigateTo('vehicles');
+        // Back to the page the reader came from — a chart, EPA, Home — whose
+        // settings are still in state; Vehicles & Specs when there was none.
+        if (view === 'runs') navigateTo(lastPageBeforeVehicle.current ?? 'vehicles');
         setActiveVehicle(null);
     };
 
@@ -777,7 +792,7 @@ export default function App() {
         if (vehicleIds.length > 0) setVehicleSelection(vehicleIds);
         if (s.chartMode) setChartMode(s.chartMode);
 
-        setChartConfig(prev => chartConfigFromParsed(s, prev));
+        setChartConfig(prev => chartConfigFromParsed(s, prev, vehicleIds));
         // Land on the category that owns the restored mode.
         setView(categoryForMode(s.chartMode).key);
     }, [loading]);
@@ -950,7 +965,7 @@ export default function App() {
     // ── Broadcast chart state to any open pop-out windows ───────────────────
     useEffect(() => {
         sendState();
-    }, [chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, sendState]);
+    }, [chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters, sendState]);
 
     // The header tab a view is shown under (#338): a vehicle's page (the
     // `runs` view) is under Vehicles & Specs; a chart category drawn under
@@ -1010,6 +1025,7 @@ export default function App() {
                 pairings={pairings}
                 epaExplorer={epaExplorer}
                 costToDrive={costToDrive}
+                vehicleFilters={vehicleFilters}
             />
             </AxisLimitsProvider>
         );
@@ -1308,6 +1324,7 @@ export default function App() {
                             onBack={() => navigateTo('vehicles')}
                             onClose={closeVehicle}
                             onCopyRunToVehicle={(run, targetId) => copyRunToVehicle(currentActiveVehicle.id, run, targetId)}
+                            onMoveRunToVehicle={(run, targetId) => moveRunToVehicle(currentActiveVehicle.id, run, targetId)}
                             subtab={runsSubtab}
                             onSubtabChange={setRunsSubtab}
                             focusRunId={focusRunId}
@@ -1319,14 +1336,14 @@ export default function App() {
                       * With none, it says so and points at ＋ Add rather than
                       * being unreachable; the views below draw only once
                       * there is something to plot. */}
-                    {activeChartCategory && chartMode !== 'specstable' && selectedVehicles.length === 0 && chartMode !== 'specs' && chartMode !== 'specscatter' && chartMode !== 'drivesetup' && (
+                    {activeChartCategory && chartMode !== 'specstable' && selectedVehicles.length === 0 && !isSpecChartMode(chartMode) && chartMode !== 'drivesetup' && (
                         <SelectionEmptyState chart={labelForMode(chartMode)} />
                     )}
                     {/* ChargingView is the fall-through: it renders for any mode NOT
                       * listed here, so every new chart mode must be added to this
                       * exclusion list or it silently renders the charging chart
                       * instead of itself. */}
-                    {activeChartCategory && selectedVehicles.length > 0 && chartMode !== 'compare' && chartMode !== 'specs' && chartMode !== 'specstable' && chartMode !== 'specscatter' && chartMode !== 'roadtrip' && chartMode !== 'optimizer' && chartMode !== 'epacurves' && chartMode !== 'perfcompare' && chartMode !== 'perfcurve' && chartMode !== 'drivesetup' && chartMode !== 'drivecost' && chartMode !== 'driveplan' && chartMode !== 'drivecharger' && (
+                    {activeChartCategory && selectedVehicles.length > 0 && chartMode !== 'compare' && !isSpecChartMode(chartMode) && chartMode !== 'specstable' && chartMode !== 'specsize' && chartMode !== 'roadtrip' && chartMode !== 'optimizer' && chartMode !== 'epacurves' && chartMode !== 'perfcompare' && chartMode !== 'perfcurve' && chartMode !== 'drivesetup' && chartMode !== 'drivecost' && chartMode !== 'driveplan' && chartMode !== 'drivecharger' && (
                         <ChargingView
                             vehicles={chartVehicles}
                             selectedVehicleIds={selectedVehicles}
@@ -1351,10 +1368,13 @@ export default function App() {
                             setPairings={setPairings}
                             palette={chartConfig.seriesPalette ?? DEFAULT_SERIES_PALETTE}
                             handSet={chartConfig.handSet ?? false}
+                            colorPicks={chartConfig.colorPicks}
                             verboseLabels={chartConfig.verboseLabels ?? false}
                             correctionMode={chartConfig.correctionMode ?? DEFAULT_READER_MODE}
                             correctionTarget={chartConfig.correctionTarget}
                             setChartConfig={setChartConfig}
+                            gasCar={costToDrive}
+                            onGasCarChange={updateCostToDrive}
                         />
                     )}
                     {activeChartCategory && selectedVehicles.length > 0 && chartMode === 'compare' && (
@@ -1378,11 +1398,12 @@ export default function App() {
                             correctionTarget={chartConfig.correctionTarget}
                             palette={chartConfig.seriesPalette ?? DEFAULT_SERIES_PALETTE}
                             handSet={chartConfig.handSet ?? false}
+                            colorPicks={chartConfig.colorPicks}
                             testSpread={chartConfig.testSpread ?? true}
                             setChartConfig={setChartConfig}
                         />
                     )}
-                    {activeChartCategory && (chartMode === 'specs' || chartMode === 'specscatter') && (
+                    {activeChartCategory && isSpecChartMode(chartMode) && (
                         <SpecChart
                             mode={chartMode}
                             onModeChange={handleChartModeChange}
@@ -1394,6 +1415,13 @@ export default function App() {
                             setChartConfig={setChartConfig}
                             correctionMode={chartConfig.correctionMode ?? DEFAULT_READER_MODE}
                             correctionTarget={chartConfig.correctionTarget}
+                        />
+                    )}
+                    {activeChartCategory && selectedVehicles.length > 0 && chartMode === 'specsize' && (
+                        <SizeChart
+                            vehicles={selectedVehicles.map(id => chartVehicles.find(v => v.id === id)).filter(Boolean)}
+                            chartConfig={chartConfig}
+                            setChartConfig={setChartConfig}
                         />
                     )}
                     {activeChartCategory && selectedVehicles.length > 0 && chartMode === 'epacurves' && (
@@ -1414,12 +1442,16 @@ export default function App() {
                         <PerformanceCompareView
                             vehicles={chartVehicles}
                             selectedVehicleIds={selectedVehicles}
+                            chartConfig={chartConfig}
+                            setChartConfig={setChartConfig}
                         />
                     )}
                     {activeChartCategory && selectedVehicles.length > 0 && chartMode === 'perfcurve' && (
                         <PerformanceCurveView
                             vehicles={chartVehicles}
                             selectedVehicleIds={selectedVehicles}
+                            chartConfig={chartConfig}
+                            setChartConfig={setChartConfig}
                         />
                     )}
                     {/* Your Driving needs no selection: it is where the week is set,
@@ -1448,6 +1480,8 @@ export default function App() {
                             selectedVehicleIds={selectedVehicles}
                             settings={costToDrive}
                             onChange={updateCostToDrive}
+                            chartConfig={chartConfig}
+                            setChartConfig={setChartConfig}
                         />
                     )}
                     {activeChartCategory && selectedVehicles.length > 0 && chartMode === 'drivecharger' && (
@@ -1456,6 +1490,8 @@ export default function App() {
                             selectedVehicleIds={selectedVehicles}
                             settings={costToDrive}
                             onChange={updateCostToDrive}
+                            chart={chartConfig.homeChargerChart}
+                            onChartChange={homeChargerChart => setChartConfig(prev => ({ ...prev, homeChargerChart }))}
                         />
                     )}
                     {/* No selection gate: the vehicle table is where a selection is

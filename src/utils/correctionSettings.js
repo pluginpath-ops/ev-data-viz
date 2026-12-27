@@ -2,7 +2,7 @@
  * The reader's correction setting: one for the whole site.
  *
  * What to correct for (the mode, a CORRECTION_MODES key) and what to correct
- * TO (speed, temperature, altitude and accessory load, in calm air). Every chart that re-prices a
+ * TO (speed, temperature, altitude and accessory load, in calm air on a dry road). Every chart that re-prices a
  * range test and the vehicle table's composite range read this one setting, so
  * a reader who sets 65 mph at 1,000 ft sees every corrected figure on that
  * basis, and a shared link carries it.
@@ -42,7 +42,7 @@
  * Pure module — no React.
  */
 import { STANDARD_CONDITIONS } from '../constants/epa';
-import { CORRECTION_MODES } from './conditionCorrection';
+import { CORRECTION_MODES, correctionCaveats } from './conditionCorrection';
 import { convValue } from './unitConversions';
 
 /** Each target's slider, in mph, °F, ft and W whatever the reader's units. */
@@ -99,11 +99,74 @@ export function encodeCorrection({ mode, target } = {}) {
     return out;
 }
 
+// Rounds to a whole number, never -0: Math.round(-0.3) is -0, which prints "-0"
+// (a test a few inches below sea level read "−0→0 ft").
+const whole = (x) => Math.round(x) + 0;
+
 // The target is held in mph, °F and ft, and shown in the reader's units.
-export const speedText = (mph, units) => `${Math.round(convValue(mph, 'speed', units))} ${units === 'metric' ? 'km/h' : 'mph'}`;
-export const tempText = (f, units) => (units === 'metric' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${f}°F`);
-export const altitudeText = (ft, units) => `${Math.round(convValue(ft, 'feet', units)).toLocaleString('en-US')} ${units === 'metric' ? 'm' : 'ft'}`;
+export const speedText = (mph, units) => `${whole(convValue(mph, 'speed', units))} ${units === 'metric' ? 'km/h' : 'mph'}`;
+export const tempText = (f, units) => (units === 'metric' ? `${whole((f - 32) * 5 / 9)}°C` : `${f}°F`);
+export const altitudeText = (ft, units) => `${whole(convValue(ft, 'feet', units)).toLocaleString('en-US')} ${units === 'metric' ? 'm' : 'ft'}`;
 export const accessoryText = (w) => `${Math.round(w).toLocaleString('en-US')} W`;
+
+/** "+3.1%", "-6.0%", and "0%" for anything that rounds to nothing. */
+export const signedPct = (pct) => (Math.abs(pct) < 0.05 ? '0%' : `${pct > 0 ? '+' : '-'}${Math.abs(pct).toFixed(1)}%`);
+
+const BOX_SHORT = { speed: 'speed', altitude: 'alt.', temperature: 'temp', wind: 'wind', rain: 'rain' };
+// The rain row's full label: "rain light 60% of drive", "wet road".
+const RAIN_BOX = { wet_road: 'wet road', light: 'rain light', heavy: 'rain heavy' };
+
+/**
+ * The Correction box a range bar draws, as text, in two widths (the chart
+ * picks the widest that fits the bar): `full` names each condition from→to
+ * ("51→70°F  +3.1%"), `compact` only which one ("temp  +3.1%"). `net` is the
+ * whole correction, also drawn alone when the bar is too narrow for either.
+ * Each row is that condition on its own — see correctionBreakdown.
+ * An assumed (not recorded) starting value is marked "~". `tested` — the
+ * figure as measured, "342 mi" — leads the rows when given, so the corrected
+ * figure always has its uncorrected one beside it.
+ *
+ * @param {{ factor: number, rows: Array }} breakdown  correctionBreakdown's result
+ */
+export function correctionBoxText({ factor, rows }, units = 'imperial', tested = null) {
+    const metric = units === 'metric';
+    const speed = mph => whole(convValue(mph, 'speed', units));
+    const temp  = f => whole(metric ? (f - 32) * 5 / 9 : f);
+    const alt   = ft => whole(convValue(ft, 'feet', units)).toLocaleString('en-US');
+    const fullLabel = (r) => {
+        const mark = r.assumed ? '~' : '';
+        switch (r.axis) {
+            case 'speed':       return `${mark}${speed(r.from)}→${speed(r.to)} ${metric ? 'km/h' : 'mph'}`;
+            case 'altitude':    return `${mark}${alt(r.from)}→${alt(r.to)} ${metric ? 'm' : 'ft'}`;
+            case 'temperature': return `${mark}${temp(r.from)}→${temp(r.to)}${metric ? '°C' : '°F'}`;
+            case 'rain':        return `${RAIN_BOX[r.rain] ?? 'rain'}${r.sharePct != null && r.sharePct < 100 ? ` ${Math.round(r.sharePct)}% of drive` : ''}`;
+            default:            return `wind ${mark}${speed(r.from)}→${speed(r.to)}`;
+        }
+    };
+    const lead = tested ? [{ label: 'Tested', pct: tested }] : [];
+    return {
+        net: signedPct((factor - 1) * 100),
+        full:    { total: 'Correction', rows: [...lead, ...rows.map(r => ({ axis: r.axis, dirDeg: r.dirDeg, label: fullLabel(r), pct: signedPct(r.pct) }))] },
+        compact: { total: 'Corr.',      rows: [...lead, ...rows.map(r => ({ label: `${r.assumed ? '~' : ''}${BOX_SHORT[r.axis]}`, pct: signedPct(r.pct) }))] },
+    };
+}
+
+/**
+ * The bar's Correction box as tooltip lines — the same figures, in words, plus
+ * what the box has no room for: the wind's direction, that the rows are each on
+ * their own, and what the correction could not do. The tested conditions are the
+ * rows' left-hand sides, so the tooltip does not list them a second time.
+ */
+export function correctionTooltipLines(correction, tested = null, units = 'imperial') {
+    const box = correctionBoxText(correction.breakdown, units);
+    return [
+        tested ? `Tested: ${tested}` : null,
+        ...box.full.rows.map(r => `  ${r.label}${r.axis === 'wind' && r.dirDeg != null ? ` @ ${r.dirDeg}°` : ''}: ${r.pct}`),
+        `Correction: ${box.net}`,
+        'Each condition on its own; they need not add up to the net',
+        ...correctionCaveats(correction),
+    ].filter(Boolean);
+}
 
 /**
  * "70 mph · 70°F · 0 ft" — the target as a summary or an exported caption

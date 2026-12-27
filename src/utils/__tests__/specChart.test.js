@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     currentFieldKey, chartColumns, tableScopedColumns, groupColumns, plotValues, axisTitle,
     betterNote, missingNote, defaultFieldKey, isPlottableOnScatter,
+    median, specScopeOf, plotsAll, SPEC_CHART_MODES, isChargeRangeColumn, isSpecChartMode,
 } from '../specChart';
 import { VEHICLE_COLUMNS, vehicleColumnByKey, buildVehicleRows, encodeAssumptionParams, displayNumber, formatVehicleCell, DEFAULT_ASSUMPTIONS } from '../vehicleTable';
 import { columnMatches } from '../tableColumns';
@@ -139,5 +140,58 @@ describe('the assumptions travel with the chart', () => {
         const rows = buildVehicleRows([], { assumptions: { ...DEFAULT_ASSUMPTIONS, homePrice: 0.3 } });
         expect(rows).toEqual([]);
         expect(encodeAssumptionParams({ ...DEFAULT_ASSUMPTIONS, homePrice: 0.3 }).get('vt_home')).toBe('0.3');
+    });
+});
+
+describe('Charge vs Range and the other spec chart modes', () => {
+    const { chargevrange } = SPEC_CHART_MODES;
+
+    it('opens on charge time against EPA range, both columns it offers', () => {
+        for (const key of [chargevrange.axes.x, chargevrange.axes.y]) {
+            expect(isPlottableOnScatter(col(key)), key).toBe(true);
+            expect(chargevrange.offers(col(key)), key).toBe(true);
+        }
+    });
+
+    it('offers only the owner\'s range and charging fields, and every one exists and plots', () => {
+        const offered = VEHICLE_COLUMNS.filter(c => isPlottableOnScatter(c) && isChargeRangeColumn(c)).map(c => c.key);
+        expect(offered.sort()).toEqual([
+            'calc.avgChargeKw', 'calc.highwayRange', 'calc.rangePerChargeMin', 'calc.timeToAdd',
+            'charging.battery_usable_kwh', 'figures.epaCityMi', 'figures.epaHwyMi', 'figures.epaRangeMi',
+            'tested.charge_best_10min_kw', 'tested.charge_best_15min_kw', 'tested.charge_best_5min_kw',
+            'tested.charge_window_min', 'tested.composite_range_mi', 'tested.range_mi',
+        ]);
+    });
+
+    it('keeps each mode\'s own scope: Charge vs Range on All, the Specifications charts on the selection', () => {
+        expect(specScopeOf({}, 'chargevrange')).toBe('all');
+        expect(specScopeOf({}, 'specscatter')).toBe('selection');
+        expect(specScopeOf({}, 'specs')).toBe('selection');
+        // One mode's choice does not move another's.
+        expect(specScopeOf({ specScope: 'all' }, 'chargevrange')).toBe('all');
+        expect(specScopeOf({ chargeRangeScope: 'selection' }, 'chargevrange')).toBe('selection');
+        expect(specScopeOf({ chargeRangeScope: 'selection' }, 'specscatter')).toBe('selection');
+        expect(specScopeOf({ specScope: 'all' }, 'specs')).toBe('all');
+        expect(plotsAll({}, 'chargevrange')).toBe(true);
+        expect(plotsAll({}, 'specscatter')).toBe(false);
+        expect(plotsAll({ specScope: 'all' }, 'charging')).toBe(false);
+        expect(isSpecChartMode('chargevrange')).toBe(true);
+        expect(isSpecChartMode('toString')).toBe(false);
+    });
+
+    it('takes the middle value, or the mean of the middle two', () => {
+        expect(median([3, 1, 2])).toBe(2);
+        expect(median([4, 1, 3, 2])).toBe(2.5);
+        expect(median([5, NaN, null])).toBe(5);
+        expect(median([])).toBeNull();
+    });
+
+    it('carries whether a point is a stated figure standing in for a test', () => {
+        const rows = [
+            { ...row(1, { 'tested.charge_window_min': 30 }), stated: { 'tested.charge_window_min': true } },
+            row(2, { 'tested.charge_window_min': 25 }),
+        ];
+        const { points } = plotValues(rows, col('tested.charge_window_min'));
+        expect(points.map(p => p.stated)).toEqual([true, false]);
     });
 });

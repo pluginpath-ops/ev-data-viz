@@ -345,7 +345,8 @@ describe('the seams that broke before', () => {
                                     view.indexOf('suppress integer tick labels'));
         expect(callback.length).toBeGreaterThan(0);
         expect(callback).toMatch(/entryLabel\(validEntries\[idx\]\)/);
-        expect(callback).toMatch(/'ICE Reference'/);
+        // The gas car's lane is labeled with its own name (#555), not a house word.
+        expect(callback).toMatch(/idx === validEntries\.length \? gasName/);
         expect(callback).toMatch(/wrapAxisLabel\(/);
         expect(callback).toMatch(/laneLabelBudget\(/);
         expect(callback).toMatch(/autoSkip:\s*false/);
@@ -361,8 +362,13 @@ describe('the seams that broke before', () => {
         // Presence checks (`vehicle.image_url ? 'Replace' : 'Upload'`) are fine
         // and deliberately not matched here — only uses that put the URL on the
         // wire are.
+        //
+        // Size photos (components/sizephotos/) are a different image with the
+        // same column name: a cutout with no card rendition, shown only in the
+        // vehicle form while a curator edits it, and in the card/row preview
+        // (SizePhotoStrip) while a photo filter is on.
         const rendersRaw = ALL.filter(({ file, text }) =>
-            /\.jsx$/.test(file) && (
+            /\.jsx$/.test(file) && !file.includes('components/sizephotos/') && !file.endsWith('vehicles/SizePhotoStrip.jsx') && (
                 /src=\{[^}]*\.image_url/.test(text) ||
                 /url\(\$\{[^}]*\.image_url/.test(text)
             ));
@@ -613,10 +619,10 @@ describe('the seams that broke before', () => {
         const COLUMN_READ = /(?<!['"`])\b(?:vehicle|v|veh|current|selectedSrc|parent|source|target)\??\.(battery|range)\b/;
         // Where the COLUMN itself is the subject, and why.
         const ALLOWED = {
-            'src/utils/vehicleFigures.js':   'the resolvers — their unsorted tier, deleted with the column',
+            'src/utils/vehicleFigures.js':   'the resolvers — their estimated tier, deleted with the column',
             'src/utils/vehicleForm.js':      'the edit form writes the column until it is retired (#324 step 3, #325)',
             'src/services/DataService.js':   'writes the column',
-            'src/utils/dataChecks.js':       'checks the column itself: battery-unsorted, range-vs-label',
+            'src/utils/dataChecks.js':       'checks the column itself: battery-estimated, range-vs-label',
             'src/context/AppContext.jsx':    'the vehicle import resends the current column values',
             'src/utils/labelRangeCheck.js':  'documents the column it compares',
             'src/components/epa/EpaCuratorEditor.jsx': 'compares the label with the column; goes to Data Checks with the column',
@@ -952,8 +958,9 @@ describe('the seams that broke before', () => {
 
     it('measures a composite from the start SoC, built live from its tests (#408)', () => {
         const view = read('src/components/ChargingView.jsx');
-        expect(view, 'an "… Added" axis measures composites from the start').toMatch(/const compositesFromStart = raceActive \|\| plotsAdded/);
-        expect(view, 'built from the tests that reach it').toMatch(/compositeFrom\(members, raceActive \? raceThreshold : null\)/);
+        expect(view, 'an "… Added" axis measures from the start').toMatch(/const measuresFromStart = raceActive \|\| plotsAdded/);
+        expect(view, 'every curve from the one start SoC (owner, 2026-11-14)').toMatch(/compositeFrom\(members, raceThreshold\)/);
+        expect(view, 'tests are cut at the same start').toMatch(/if \(measuresFromStart && !live\)/);
         expect(view, 'a viewer builds from the same tests as a curator').toMatch(/statisticalRuns\(vehicle\)/);
         expect(view, 'the plot draws the live build').toMatch(/live\?\.points \?\? runDataCache\[run\.id\]/);
         expect(view, 'its start, and what it left out, are named').toMatch(/measured from \$\{live\.start\}%/);
@@ -1017,7 +1024,9 @@ describe('the seams that broke before', () => {
         expect(nav, 'Tests & Data is no longer a tab').not.toMatch(/key: 'runs'/);
         expect(nav).toMatch(/className="opened-vehicle"/);
         expect(nav, 'and survives the collapse as a menu item').toMatch(/label: `↳ \$\{openedVehicle\.name\}`/);
-        expect(read('src/components/RunsView.jsx')).toMatch(/className="vehicle-page-close"/);
+        const page = read('src/components/RunsView.jsx');
+        expect(page, 'Close vehicle is on the page').toMatch(/onClick=\{onClose\}>\s*× Close vehicle/);
+        expect(page, 'the summary card selects the vehicle, as a card does').toMatch(/vehicle-card vehicle-summary[\s\S]{0,80}\s+onClick=\{\(\) => toggleVehicleSelection\(vehicle\.id\)\}/);
     });
 
     it('gives Reference a tab, a sub-nav and a URL, with stubs for #354 and #355 (#338)', () => {
@@ -1147,10 +1156,10 @@ describe('the seams that broke before', () => {
         expect(app).not.toMatch(/Select a vehicle first/);
         expect(app).toMatch(/entryModeFor\(/);
         expect(app, 'an empty chart must show the shared empty state')
-            .toMatch(/chartMode !== 'specstable' && selectedVehicles\.length === 0 && chartMode !== 'specs' && chartMode !== 'specscatter' && chartMode !== 'drivesetup' && \(\s*<SelectionEmptyState/);
+            .toMatch(/chartMode !== 'specstable' && selectedVehicles\.length === 0 && !isSpecChartMode\(chartMode\) && chartMode !== 'drivesetup' && \(\s*<SelectionEmptyState/);
         // The spec chart can plot every filtered vehicle, so it shows the same
         // empty state itself, with its way out, instead of vanishing.
-        expect(read('src/components/SpecChart.jsx')).toMatch(/<SelectionEmptyState chart="Chart"/);
+        expect(read('src/components/SpecChart.jsx')).toMatch(/<SelectionEmptyState chart=\{labelForMode\(mode\)\}/);
         expect(read('src/components/SelectionEmptyState.jsx')).toMatch(/＋ Add/);
 
         // Selecting here IS the app's selection — no second, local notion of chosen.
@@ -1291,11 +1300,11 @@ describe('the seams that broke before', () => {
         const q = svc.slice(svc.indexOf('async getEpaTestVehiclesForAudit'));
         expect(q.slice(0, q.indexOf('\n  }')), 'getEpaTestVehiclesForAudit must select preferred_test_number')
             .toMatch(/preferred_test_number/);
-        const fields = svc.match(/const EPA_LAB_FIELDS = `([^`]*)`/)?.[1] ?? '';
-        expect(fields, 'EPA_TEST_VEHICLE_FIELDS must select preferred_test_number').toMatch(/preferred_test_number/);
+        const fields = svc.match(/const EPA_LAB_COLUMNS = `([^`]*)`/)?.[1] ?? '';
+        expect(fields, 'EPA_LAB_COLUMNS must select preferred_test_number').toMatch(/preferred_test_number/);
         const vehiclesQuery = svc.slice(svc.indexOf('async getVehicles'));
-        expect(vehiclesQuery.slice(0, vehiclesQuery.indexOf('\n  }')), 'getVehicles must read EPA_TEST_VEHICLE_FIELDS')
-            .toMatch(/epa_test_vehicles\(\$\{EPA_TEST_VEHICLE_FIELDS\}\)/);
+        expect(vehiclesQuery.slice(0, vehiclesQuery.indexOf('\n  }')), 'getVehicles must read EPA_STARTUP_FIELDS')
+            .toMatch(/epa_test_vehicles\(\$\{EPA_STARTUP_FIELDS\}\)/);
         expect(read('src/utils/epaRecordFromTestVehicle.js'),
             'the derivation must honor the selection')
             .toMatch(/preferred_test_number/);
@@ -1489,10 +1498,17 @@ describe('the seams that broke before', () => {
         // lists can be held together.
         // The list is EPA_TEST_VEHICLE_FIELDS, which getVehicles reads the record through.
         const svc = read('src/services/DataService.js');
-        const fields = svc.match(/const EPA_LAB_FIELDS = `([^`]*)`/)?.[1] ?? '';
-        const columns = fields.slice(0, fields.indexOf('epa_coefficient_sets'));
+        const columns = svc.match(/const EPA_LAB_COLUMNS = `([^`]*)`/)?.[1] ?? '';
         const vehiclesQuery = svc.slice(svc.indexOf('async getVehicles'));
-        expect(vehiclesQuery.slice(0, vehiclesQuery.indexOf('\n  }'))).toMatch(/epa_test_vehicles\(\$\{EPA_TEST_VEHICLE_FIELDS\}\)/);
+        expect(vehiclesQuery.slice(0, vehiclesQuery.indexOf('\n  }'))).toMatch(/epa_test_vehicles\(\$\{EPA_STARTUP_FIELDS\}\)/);
+        // The startup read is slim (#501): what the figures read stays, and what only
+        // the EPA views read comes from getEpaDetail. A figure must not change
+        // because a column went missing, so the tests keep their headline columns.
+        const slim = svc.match(/const EPA_SLIM_LAB_FIELDS = `([^`]*)`/)?.[1] ?? '';
+        for (const c of ['procedure_code', 'total_dc_energy_kwh', 'ac_recharge_kwh', 'test_date', 'test_number']) {
+            expect(slim, `the startup read must keep epa_tests.${c}`).toMatch(new RegExp(`\\b${c}\\b`));
+        }
+        expect(slim).not.toMatch(/epa_coefficient_sets|epa_test_phases/);
 
         const promo = read('src/utils/feGuidePromotion.js');
         const targets = [...promo.matchAll(/^\s+\w+:\s+'(\w+)',/gm)].map(m => m[1]);
@@ -1506,7 +1522,7 @@ describe('the seams that broke before', () => {
         // dropped the record's own column); without it a linked test vehicle
         // still renders the "link me" picker.
         expect(svc.match(/const CERTIFICATIONS_EMBED = `([^`]*)`/)?.[1]).toMatch(/^certifications:epa_certification_test_vehicles\(id, fe_guide_row_id,/);
-        expect(svc).toMatch(/const EPA_TEST_VEHICLE_FIELDS = `\$\{EPA_LAB_FIELDS\}, \$\{CERTIFICATIONS_EMBED\}`/);
+        expect(svc).toMatch(/const EPA_STARTUP_FIELDS = `\$\{EPA_SLIM_LAB_FIELDS\}, \$\{CERTIFICATIONS_EMBED\}`/);
     });
 
     it('loads the startup queries in parallel', () => {
@@ -1667,7 +1683,7 @@ describe('constants exposed for tuning are reachable in the Admin panel', () => 
         const knobs = read('src/constants/knobs.js');
         const epa = read('src/constants/epa.js');
         for (const key of ['DEFAULT_ACCESSORY_W', 'ACCESSORY_COMFORT_BAND_F', 'ACCESSORY_HEAT_W_PER_F',
-                           'ACCESSORY_COOL_W_PER_F', 'ASSUMED_TEST_CONSUMPTION_WH_MI']) {
+                           'ACCESSORY_COOL_W_AT_95F', 'ASSUMED_TEST_CONSUMPTION_WH_MI']) {
             expect(knobs, `${key} is tunable but absent from the Admin knobs`).toContain(`key: '${key}'`);
             expect(epa, `${key} is not resolved through the override layers`).toMatch(new RegExp(`resolve\\('${key}'`));
         }
@@ -1689,7 +1705,8 @@ describe('constants exposed for tuning are reachable in the Admin panel', () => 
         expect(table, 'the home cost stays on wall-side efficiency').toMatch(/costPer100\(homePrice\)\(inputs\)/);
         const figures = read('src/utils/vehicleFigures.js');
         expect(figures, 'the cert\'s own charging efficiency must reach the table').toMatch(/chargerEfficiency: measuredChargerEfficiency/);
-        expect(table, 'and be read from the resolved range').toMatch(/vehicle\.epaRange\?\.chargerEfficiency/);
+        expect(figures, 'and be resolved with the Green NCAP fallback').toMatch(/chargerEfficiency: resolveChargerEfficiency\(vehicle, range\)/);
+        expect(table, 'which the table reads').toMatch(/vehicle\.chargerEfficiency\?\.value/);
         // The estimate note on every fast cell must reach the explainer, with its tooltip.
         expect(table, 'the fast column must carry its note link').toMatch(/noteLink: fastCostNoteLink/);
         expect(table, 'and the table must hand it to the cell').toMatch(/links\[col\.key\] = col\.noteLink\(\)/);
@@ -1698,6 +1715,26 @@ describe('constants exposed for tuning are reachable in the Admin panel', () => 
         const ledger = JSON.parse(read('src/explainers/facts.json')).facts.find(f => f.id === 'dc-fast-round-trip-pairs');
         expect(epa, 'the default must be the ledger\'s').toContain(`DC_FAST_LOSS: ${ledger.value.evbench_default},`);
         expect(read('src/explainers/content/dc-fast-charging-loss.md'), 'and the explainer must cite the round trip').toContain('[[fact:dc-fast-round-trip-pairs]]');
+    });
+
+    it('keeps the measured accessory loads tied to the cooling default, and each reading self-consistent (#449)', () => {
+        // The owner adds a row whenever a test shows the split; a row whose watts
+        // do not follow from its own kWh and hours is a typo, not a reading.
+        const ledger = JSON.parse(read('src/explainers/facts.json')).facts.find(f => f.id === 'measured-accessory-loads');
+        expect(read('src/constants/epa.js'), 'the default must be the ledger\'s').toMatch(
+            new RegExp(`ACCESSORY_COOL_W_AT_95F:\\s+${ledger.value.evbench_cool_w_at_95f},`));
+        for (const r of ledger.value.readings) {
+            for (const k of ['climate', 'electronics']) {
+                expect(r[`${k}_w`], `${r.car}: ${k}_w must be ${k}_kwh ÷ hours`)
+                    .toBeCloseTo(r[`${k}_kwh`] * 1000 / r.hours, -1);
+                if (r[`${k}_pct`] != null) {
+                    expect(r[`${k}_kwh`], `${r.car}: ${k}_kwh must be ${k}_pct × total`)
+                        .toBeCloseTo(r[`${k}_pct`] / 100 * r.total_kwh, 1);
+                }
+            }
+        }
+        expect(read('src/explainers/content/heating-cooling-and-range.md'), 'and the explainer must cite them')
+            .toContain('[[fact:measured-accessory-loads]]');
     });
 
     it('offers the accessory load on the correction target, and writes it to the link only when set (#449)', () => {
@@ -1743,9 +1780,12 @@ describe('constants exposed for tuning are reachable in the Admin panel', () => 
         expect(read('src/components/PresentedChart.jsx')).toMatch(/<EpaCurvesView[\s\S]{0,400}correctionTarget=\{chartConfig\?\.correctionTarget\}/);
         expect(read('src/App.jsx')).toMatch(/<EpaSection[^>]*correctionTarget=\{chartConfig\.correctionTarget\}[^>]*setChartConfig=\{setChartConfig\}/);
         const view = read('src/components/EpaCurvesView.jsx');
-        expect(view, 'the extras travel in epaConfig').toMatch(/driven: presentationMode \? \(epaConfig\.extras/);
-        expect(view, 'and are written there by the window that has the controls').toMatch(/extras: JSON\.parse\(extrasKey\)/);
-        expect(read('src/utils/chartUrlState.js'), 'the extras stay out of the link, and so out of the short link (#476)').not.toMatch(/windSpeed|gradeGain|extras/);
+        // Held in epaConfig, so the pop-out, the link and a featured chart draw
+        // them. They ride in the settings key, written only when set, so an
+        // untouched link stays short (#476).
+        expect(view, 'the extras are held in epaConfig').toMatch(/values: epaConfig\.extras \?\? NO_EXTRAS/);
+        expect(view, 'and only the window with the controls writes them').toMatch(/setValues: presentationMode \? null : setExtras/);
+        expect(read('src/utils/settingsKey.js'), 'the link carries them').toMatch(/\['epa_x',.*'epa',\s*'extras'/);
     });
 
     it('reads the accessory load in the correction and takes a run’s own consumption to it (#449)', () => {
@@ -2000,15 +2040,98 @@ describe('every chart that reads handSet is passed it', () => {
     });
 });
 
+describe('a view\'s plot settings live in chartConfig, so the link carries them', () => {
+    // Held in the view, they reset on a sub-tab switch and never reached the
+    // chart link, the pop-out or a featured comparison.
+    it.each([
+        ['PerformanceCompareView', 'src/App.jsx'],
+        ['PerformanceCurveView', 'src/App.jsx'],
+        ['WeeklyPlanView', 'src/App.jsx'],
+        ['PerformanceCompareView', 'src/components/PresentedChart.jsx'],
+        ['PerformanceCurveView', 'src/components/PresentedChart.jsx'],
+        ['WeeklyPlanView', 'src/components/PresentedChart.jsx'],
+    ])('%s is given chartConfig where it is rendered (%s)', (view, file) => {
+        const text = ALL.find(x => x.file === file).text;
+        const open = text.indexOf(`<${view}`);
+        const props = text.slice(open, text.indexOf('/>', open));
+        expect(props).toMatch(/chartConfig=\{chartConfig\}/);
+    });
+
+    it.each([
+        'src/components/PerformanceCompareView.jsx',
+        'src/components/PerformanceCurveView.jsx',
+        'src/components/costToDrive/WeeklyPlanView.jsx',
+    ])('%s reads its settings through useChartSetting', (file) => {
+        expect(ALL.find(x => x.file === file).text).toMatch(/useChartSetting\(\.\.\.cfg, /);
+    });
+});
+
+describe('every chart setting is carried by the link', () => {
+    // A setting held in chart state but missing from the link is dropped by a
+    // shared link, a featured comparison and a sub-tab switch, with nothing to
+    // say so — how Road Trip lost its ticked rows and colors (2026-11-21). The
+    // check is loose (the field's name must appear in the link's two modules),
+    // so it catches a new field nobody wired, not a wrong one.
+    const link = ['src/utils/chartUrlState.js', 'src/utils/settingsKey.js']
+        .map(f => ALL.find(x => x.file === f).text).join('\n');
+
+    const fields = new Map();
+    for (const { file, text } of ALL) {
+        for (const m of text.matchAll(/\b(chartConfig|roadTripConfig|epaConfig|compareConfig)\??\.(\w+)/g)) {
+            fields.set(m[2], file);
+        }
+        for (const m of text.matchAll(/set(?:Chart|RoadTrip|Epa|Compare)Config\??\.?\(\s*prev\s*=>\s*\(\{\s*\.\.\.prev,\s*(\w+)\s*:/g)) {
+            fields.set(m[1], file);
+        }
+        for (const m of text.matchAll(/setField\('(\w+)'/g)) fields.set(m[1], file);
+    }
+
+    it('names every field the views read or set', () => {
+        expect(fields.size).toBeGreaterThan(60);
+        const missing = [...fields].filter(([f]) => !new RegExp(`\\b${f}\\b`).test(link))
+            .map(([f, file]) => `${f} (${file})`);
+        expect(missing, 'add a SETTINGS row in utils/settingsKey.js').toEqual([]);
+    });
+
+    it('has a SETTINGS row for every useChartSetting', () => {
+        const rows = [];
+        for (const { file, text } of ALL) {
+            const group = text.match(/const cfg = \[chartConfig, setChartConfig, '(\w+)'\]/)?.[1];
+            for (const m of text.matchAll(/useChartSetting\(\.\.\.cfg, '(\w+)'/g)) rows.push([file, group, m[1]]);
+        }
+        expect(rows.length).toBeGreaterThan(10);
+        const missing = rows.filter(([, group, field]) => !link.includes(`['${group}', '${field}']`))
+            .map(([file, group, field]) => `${group}.${field} (${file})`);
+        expect(missing).toEqual([]);
+    });
+});
+
 describe('the picks map outlives the palette', () => {
     const hook = () => ALL.find(x => x.file === 'src/hooks/useStickyChartColors.js').text;
 
     it('keys picks on resetKey, not on the session key', () => {
         const text = hook();
-        expect(text).toMatch(/useState\(\{ key: resetKey, map: EMPTY \}\)/);
-        expect(text).toMatch(/overrideState\.key === resetKey/);
+        // Held in chartConfig.colorPicks (utils/colorPicks.js), per chart and
+        // vehicle set — never the palette.
+        expect(text).toMatch(/const picks = picksFor\(colorPicks, chart, resetKey\);/);
+        expect(text).toMatch(/withPicks\(all, chart, resetKey, update\)/);
         // The assignments still reset with the palette.
         expect(text).toMatch(/assignedKey\.current !== sessionKey/);
+    });
+
+    // The picks used to live in the hook, so a sub-tab switch dropped them and
+    // a link or featured comparison could not carry them.
+    it.each([
+        ['RangeChartView', 'src/components/ChargingView.jsx'],
+        ['ChargeCompareView', 'src/App.jsx'],
+        ['RoadTripView', 'src/App.jsx'],
+        ['ChargeCompareView', 'src/components/PresentedChart.jsx'],
+        ['RoadTripView', 'src/components/PresentedChart.jsx'],
+    ])('%s is given the held picks where it is rendered (%s)', (view, file) => {
+        const text = ALL.find(x => x.file === file).text;
+        const open = text.indexOf(`<${view}`);
+        const props = text.slice(open, text.indexOf('/>', open));
+        expect(props).toMatch(/colorPicks=\{chartConfig\??\.colorPicks\}/);
     });
 
     it('applies picks only while hand-set is in force', () => {
@@ -2050,6 +2173,16 @@ describe('Road Trip pairings are selected and colored apart (#379)', () => {
     const road = read('src/components/RoadTripView.jsx');
     const selector = read('src/components/RunSelector.jsx');
 
+    it('the ticked rows are held in roadTripConfig, so a sub-tab switch and a link keep them', () => {
+        // Held in the view, leaving the sub-tab re-bootstrapped one default row
+        // per vehicle, and a featured comparison saved only that.
+        expect(road).toMatch(/value: roadTripConfig\.selected \?\? \[\]/);
+        expect(road).not.toMatch(/window\.location\.search\)\.get\('rt_r'\)/);
+        const url = read('src/utils/chartUrlState.js');
+        expect(url).toMatch(/p\.set\('rt_r', roadTripConfig\.selected\.join\(','\)\)/);
+        expect(url).toMatch(/selected: p\.get\('rt_r'\)/);
+    });
+
     it('the selection group is per pairing slot, so an added pairing can be unticked', () => {
         // One group per range test lets the hook's carry rule re-tick a row whose
         // parent is still selected.
@@ -2059,7 +2192,8 @@ describe('Road Trip pairings are selected and colored apart (#379)', () => {
 
     it('an added pairing\'s swatch writes a pair-keyed color, and the selector is told to', () => {
         expect(road).toMatch(/\bpairColors\b/);
-        expect(road).toMatch(/pairPicks\[entry\.key\]/);
+        // A hand-set pick like any other, held in chartConfig.colorPicks.
+        expect(road).toMatch(/picksInForce\[entry\.key\]/);
         expect(selector).toMatch(/pairColors \? \{ \.\.\.run, id: rowKey\(partnerId\) \} : run/);
     });
 });
@@ -2071,7 +2205,7 @@ describe('the EPA curve explorer follows the pop-out channel (#259)', () => {
     it('the explorer reports its state up, and App broadcasts it', () => {
         expect(read('src/components/epa/EpaSection.jsx')).toMatch(/<EpaCurveExplorer onStateChange=\{onExplorerState\}/);
         expect(app).toMatch(/<EpaSection subtab=\{epaSubtab\} onPlotColumn=\{plotColumn\} onExplorerState=\{setEpaExplorer\}/);
-        expect(app, 'a change must re-broadcast').toMatch(/pairings, epaExplorer, costToDrive, sendState\]/);
+        expect(app, 'a change must re-broadcast').toMatch(/pairings, epaExplorer, costToDrive, vehicleFilters, sendState\]/);
     });
 
     it('the channel carries it both ways, null included', () => {
@@ -2151,7 +2285,7 @@ describe('every chart\'s axis limits go through one door (#478)', () => {
         expect(sync).toMatch(/setChartConfig\(data\.chartConfig\)/);
         expect((sync.match(/^\s+chartConfig,$/gm) || []).length, 'the main tab posts chartConfig on request and on change').toBeGreaterThanOrEqual(2);
         expect(sync, 'no side channel for limits any more').not.toMatch(/viewScale|ScaleSync/);
-        expect(read('src/App.jsx')).toMatch(/\[chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, sendState\]/);
+        expect(read('src/App.jsx')).toMatch(/\[chartMode, chartConfig, selectedVehicles, compareConfig, epaConfig, pairings, epaExplorer, costToDrive, vehicleFilters, sendState\]/);
     });
 
     it('Modeled Efficiency · All EVs writes them to its own address and App reads them back', () => {
@@ -2542,6 +2676,10 @@ describe('a chart link is read and written in one module (#448 layer 1)', () => 
         }
         const tabled = [...parseSrc.matchAll(/\['((?:cmp|rt)_[a-z]+)', '/g)].map(m => m[1]);
         expect(tabled.length).toBe(20);
+        // The settings key is a table too (utils/settingsKey.js): one list for
+        // the read and the write.
+        expect(parseSrc).toMatch(/readSettings\(p\)/);
+        expect(buildSrc).toMatch(/writeSettings\(settings, chartMode/);
         // Trip Optimizer's chart is a table row for the write and read apart
         // (an unknown chart is dropped).
         expect(buildSrc).toMatch(/writeParams\(p, OPTIMIZER_CHART_PARAM/);
@@ -2584,7 +2722,7 @@ describe('a chart link is read and written in one module (#448 layer 1)', () => 
 
     it('the plotted tests are applied from the link for range as well as charging', () => {
         expect(codec).toMatch(/s\.chartMode === 'charging' \|\| s\.chartMode === 'range'/);
-        expect(app).toMatch(/chartConfigFromParsed\(s, prev\)/);
+        expect(app).toMatch(/chartConfigFromParsed\(s, prev, vehicleIds\)/);
     });
 });
 
@@ -2935,7 +3073,8 @@ describe('a curator\'s text on Home is drawn as basic Markdown, never as HTML (#
 describe('a featured comparison keeps its vehicles in the order the curator set (#448)', () => {
     it('Home and its panels take the order from the comparison, not from the vehicle list', () => {
         expect(read('src/components/home/HomeView.jsx')).toMatch(/vehiclesInOrder\(liveVehicleIds\(shown, vehicles\), vehicles\)/);
-        expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/vehiclesInOrder\(seed\.vehicleIds, vehicles\)/);
+        expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/vehiclesInOrder\(seed\.vehicleIds, drawn\)/);
+        expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/applyVehicleBases\(vehicles, chartConfig\?\.vehicleBases\)/);
         // The failure was `vehicles.filter(v => ids.has(v.id))`, which is list order.
         for (const f of ['HomeView', 'FeaturedChartPanel']) {
             expect(read(`src/components/home/${f}.jsx`), f).not.toMatch(/vehicles\.filter\(v => (ids|seed)/);
@@ -3045,7 +3184,8 @@ describe('the vehicle table can be a featured comparison\'s panel (#448)', () =>
 
     it('its rows are the comparison\'s vehicles, in the comparison\'s order', () => {
         expect(presented).toMatch(/vehiclesInOrder\(vehicleIds, vehicles\)/);
-        expect(presented).toMatch(/ordered\.map\(v => byId\.get\(String\(v\.id\)\)\)/);
+        // Rows are built for those vehicles alone (#500), and come back in their order.
+        expect(presented).toMatch(/only: ordered/);
     });
 
     it('opening it hands the real table the saved link whole and an unfiltered fleet', () => {
@@ -3087,12 +3227,13 @@ describe('the line charts read every series at the cursor\'s X (#455)', () => {
     it('the charts that must deviate keep a tooltip, and say why', () => {
         // Range & Efficiency draws bars from the same Chart: bars keep theirs.
         expect(read('src/components/RangeChartView.jsx')).toMatch(/enabled: built\.kind !== 'line'[\s\S]{0,80}filter: suppressBarTooltip/);
-        // Road Trip: all four of its charts read through the one readout, the
+        // Road Trip: all five of its charts read through the one readout, the
         // timeline with its own describe (it says what each vehicle is DOING),
-        // and Trip Optimizer's map with its own (its lines are the ridge of
-        // best stop plans and the reader's own stop plan).
+        // Trip Optimizer's map with its own (its lines are the ridge of best
+        // stop plans and the reader's own stop plan), and SoC by distance with
+        // its own (when each vehicle was there).
         const trip = read('src/components/RoadTripView.jsx');
-        expect(trip.match(/readout\.plugin\(/g)).toHaveLength(4);
+        expect(trip.match(/readout\.plugin\(/g)).toHaveLength(5);
         expect(trip).toMatch(/tooltip: \{ enabled: false \}/);
         expect(trip).not.toMatch(/displayColors: true/);
         // The spec scatter plots one point per vehicle; there is no shared X.
@@ -3197,7 +3338,7 @@ describe('the spec chart plots the vehicle table’s columns (#450)', () => {
         // Both frames hold the same fields; the link carries them in the spec modes.
         expect(read('src/components/VehicleTableAssumptions.jsx')).toMatch(/<VehicleAssumptionFields/);
         expect(read('src/components/specchart/SpecChartSidebar.jsx')).toMatch(/<VehicleAssumptionFields/);
-        expect(read('src/utils/chartUrlState.js')).toMatch(/chartMode === 'specs' \|\| chartMode === 'specscatter'\)[\s\S]{0,120}encodeAssumptionParams\(chartConfig\.assumptions\)/);
+        expect(read('src/utils/chartUrlState.js')).toMatch(/if \(specMode\) \{\s*for \(const \[key, value\] of encodeAssumptionParams\(chartConfig\.assumptions\)\)/);
     });
 
     it('every chart with box-zoom resets it from the Axis Scale controls and the zoom hint', () => {
@@ -3215,7 +3356,7 @@ describe('the spec chart plots the vehicle table’s columns (#450)', () => {
     it('Charging Curves chooses its axes through the axis picker, from the one axis list', () => {
         const view = read('src/components/ChargingView.jsx');
         expect(view).toMatch(/<AxisPicker/);
-        expect(view).toMatch(/chargingAxisOptions\(units\)/);
+        expect(view).toMatch(/chargingAxisOptions\(units, rangeBasis\)/);
         expect(read('src/utils/chartUrlState.js')).toMatch(/isChargingAxis\(s\.xAxis\)/);
     });
 
@@ -3246,7 +3387,16 @@ describe('the spec chart plots the vehicle table’s columns (#450)', () => {
         expect(read('src/components/specchart/SpecChartSidebar.jsx')).toMatch(/<VehicleFilterBar/);
         expect(chart).toMatch(/useFilteredVehicles\(/);
         expect(app).toMatch(/filters=\{vehicleFilters\}\s+onFiltersChange=\{setVehicleFilters\}\s+chartConfig/);
-        expect(read('src/utils/chartUrlState.js')).toMatch(/chartConfig\.specScope === 'all'[\s\S]{0,160}encodeVehicleFilters\(vehicleFilters\)/);
+        expect(read('src/utils/chartUrlState.js')).toMatch(/const scope = specScopeOf\(chartConfig, chartMode\)[\s\S]{0,320}encodeVehicleFilters\(vehicleFilters\)/);
+    });
+
+    it('draws All in the pop-out and on Home, from the filters it was handed', () => {
+        const sync = read('src/hooks/useChartSync.js');
+        expect(sync).toMatch(/setVehicleFilters\(data\.vehicleFilters\)/);
+        expect((sync.match(/^\s+vehicleFilters,$/gm) || []).length, 'posted on request and on change').toBeGreaterThanOrEqual(2);
+        expect(read('src/components/PopoutView.jsx')).toMatch(/vehicleFilters=\{vehicleFilters\}/);
+        expect(read('src/components/PresentedChart.jsx')).toMatch(/fleet=\{vehicles\}\s+filters=\{vehicleFilters \?\? EMPTY_VEHICLE_FILTERS\}/);
+        expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/vehicleFilters=\{filters\}/);
     });
 
     it('keeps the old chart keys alive in saved links', () => {
@@ -3427,5 +3577,79 @@ describe('the reader\'s week reaches every place Cost to Drive is drawn', () => 
         expect(read('src/components/PresentedChart.jsx')).toMatch(/<CostTimeView[\s\S]{0,200}settings=\{costToDrive\}/);
         expect(read('src/utils/featuredComparisons.js')).toMatch(/costToDrive:\s+decodeCostToDriveKey\(parsed\.costToDrive\)\.settings/);
         expect(read('src/components/home/FeaturedChartPanel.jsx')).toMatch(/costToDrive=\{seed\.costToDrive\}/);
+    });
+});
+
+describe('Road Trip and Cost & Time share one gas car (#555)', () => {
+    // The car is picked, set and defaulted once. A second picker, a second set
+    // of defaults, or a timer left in Road Trip would each look right alone and
+    // quietly disagree with the other tab.
+    const roadTrip = read('src/components/RoadTripView.jsx');
+
+    it('both tabs draw the one shared component, and it holds the one picker', () => {
+        expect(read('src/components/costToDrive/YourDrivingPage.jsx')).toMatch(/import GasCarFields from '\.\/GasCarFields'/);
+        expect(read('src/components/costToDrive/CostToDriveSidebar.jsx')).toMatch(/import GasCarFields from '\.\/GasCarFields'/);
+        expect(read('src/components/RoadTripGasCar.jsx')).toMatch(/import GasCarFields from '\.\/costToDrive\/GasCarFields'/);
+        expect(read('src/components/RoadTripGasCar.jsx')).toMatch(/<GasCarFields[^>]*timeOnly/);
+        expect(roadTrip).toMatch(/<RoadTripGasCar settings=\{gasCar\} onChange=\{onGasCarChange\}/);
+        expect(read('src/components/costToDrive/GasCarFields.jsx')).toMatch(/<GasCarPicker /);
+        // Road Trip explains how the car stops in an ⓘ beside "Car", not in a caption under the fields.
+        expect(read('src/components/costToDrive/GasCarFields.jsx')).toMatch(/info=\{timeOnly \? <GasCarStopsInfo \/> : null\}/);
+        expect(read('src/components/costToDrive/GasCarFields.jsx')).toMatch(/\{!timeOnly && \(\s*<span className="text-note">/);
+        expect(read('src/components/costToDrive/GasCarStopsInfo.jsx')).toMatch(/<InfoIcon[\s\S]{0,120}title="How the gas car stops"/);
+        expect(read('src/components/costToDrive/GasCarPicker.jsx')).toMatch(/Car\{info\}/);
+        // No second picker: only the shared one lists the cars.
+        const pickers = ALL.filter(x => /GAS_CAR_PRESETS\.map\(p => \(\s*<button/.test(x.text)).map(x => x.file);
+        expect(pickers).toEqual([join('src', 'components', 'costToDrive', 'GasCarPicker.jsx')]);
+        // Cost & Time's own file no longer defines it.
+        expect(read('src/components/costToDrive/DriveSections.jsx')).not.toMatch(/function GasCarFields/);
+    });
+
+    it('both tabs read the one set of settings: Road Trip keeps no defaults or state of its own for the car', () => {
+        const app = read('src/App.jsx');
+        expect(app).toMatch(/gasCar=\{costToDrive\}\s+onGasCarChange=\{updateCostToDrive\}/);
+        expect(read('src/components/PresentedChart.jsx')).toMatch(/<RoadTripView[\s\S]{0,900}gasCar=\{costToDrive\}/);
+        expect(roadTrip).toMatch(/gasCar = DEFAULT_COST_TO_DRIVE/);
+        // The default car is the constants' one; no gas figure is typed into Road Trip or its config.
+        expect(read('src/utils/chartDefaults.js')).not.toMatch(/gas(Tank|Hwy|City|Fill|Car|Name)/);
+        expect(roadTrip).not.toMatch(/gas(Tank|Hwy|City|FillAt|FillMin)\s*[:=]\s*\d/);
+        expect(roadTrip).not.toMatch(/\bgasMpg\b|\btankGal\b/);
+    });
+
+    it('the gas car stops on its tank, for its own fill-up minutes, through the one schedule', () => {
+        // The timer is gone, from the timeline, the sweeps and the table alike.
+        expect(roadTrip).not.toMatch(/ICE_DRIVE_INTERVAL_MIN|\b180\b/);
+        expect(roadTrip).toMatch(/import \{ gasTripLegs, gasCarName \} from '\.\.\/utils\/costToDrive'/);
+        expect(roadTrip.match(/gasTripAt\(/g).length, 'timeline, speed sweep, stop sweep and table gap').toBeGreaterThanOrEqual(4);
+        // Its stop is gasTrip.stopMin (the fill-up's), never the EV overhead.
+        const line = roadTrip.slice(roadTrip.indexOf("// ── The gas car's line"), roadTrip.indexOf('const validSims'));
+        expect(line.length).toBeGreaterThan(0);
+        expect(line).toMatch(/gasTrip\.stopMin/);
+        expect(line).not.toMatch(/overhead/i);
+        // Every gas figure in the trip is gasTripAt's.
+        expect(roadTrip).not.toMatch(/calcIceTotalTimeAtSpeed/);
+    });
+
+    it('the cold loss is applied only while a correction names a temperature', () => {
+        expect(roadTrip).toMatch(/correctionMode !== 'none' \? correction\.target\.temperatureF : null/);
+    });
+
+    it('Road Trip stays time only: no fuel price is read there', () => {
+        expect(roadTrip).not.toMatch(/gasPrice|gasCity|dollars\(|simulateGasWeek/);
+    });
+
+    it('the chart link carries the car for Road Trip and Trip Optimizer, in the shared key', () => {
+        expect(read('src/utils/chartUrlState.js'))
+            .toMatch(/chartMode === 'roadtrip' \|\| chartMode === 'optimizer'\) && costToDrive\) \{\s+const key = encodeGasCarKey\(costToDrive\)/);
+    });
+
+    it('leaves no house word for the gas car in what a reader sees', () => {
+        // The gas car goes by its own name (docs/vocabulary.md); "ICE" is a house
+        // word that read as three different things before #555 merged them.
+        const offenders = ALL
+            .filter(x => /\bICE (Reference|comparison)\b|\bvs\.? ICE\b|[`'"“]ICE [—-]/.test(x.text))
+            .map(x => x.file);
+        expect(offenders).toEqual([]);
+        expect(read('src/utils/chartHelpContent.js')).not.toMatch(/\bICE\b/);
     });
 });

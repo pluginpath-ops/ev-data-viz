@@ -47,7 +47,7 @@ import { SPEC_CATEGORIES } from './vehicleSpecSchema';
 import { specProvenance, vehicleLabel } from './specHelpers';
 import { convValue, fmtSpeed, MI_TO_KM, LBS_TO_KG, HP_TO_KW } from './unitConversions';
 import { deriveTested } from './performanceDerivations';
-import { SOC_WINDOW_BASIS, EPA_RANGE_BASIS } from './vehicleFigures';
+import { SOC_WINDOW_BASIS, EPA_RANGE_BASIS, CHARGER_EFF_BASIS } from './vehicleFigures';
 import { sortByColumn, barMaximaOf, barPercentOf } from './tableColumns';
 import { VEHICLE_TABLE_PRESETS } from './vehicleTablePresets';
 import { CHARGE_WINDOWS, chargeTimeSession, minutesBetween } from './chargeWindows';
@@ -55,7 +55,7 @@ import { testedRangeSummary, testedEfficiency, whenNewRange } from './testedRang
 import {
     rangeTestReference, chargeTimeTestReference, chargeBestTestReference, performanceTestReference,
 } from './testDetails';
-import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, MPG_E_CONVERSION } from '../constants/epa';
+import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, MPG_E_CONVERSION, CHARGE_10_80_PER_20_80 } from '../constants/epa';
 import { normalizeCorrectionTarget, DEFAULT_CORRECTION_TARGET, DEFAULT_READER_MODE } from './correctionSettings';
 import { compositeRange, compositeLeftOutNote } from './compositeRange';
 import { correctionFactor, runConditions } from './conditionCorrection';
@@ -153,7 +153,7 @@ const FIGURE_COLUMNS = [
     // Range columns share one scale: they are one physical quantity, and bars
     // scaled separately would contradict the numbers printed on them.
     { key: 'figures.epaRangeMi', label: 'EPA range', unitGroup: 'distance', group: 'Battery & range', numeric: true, better: 'higher', bar: true, scale: 'range',
-      hint: 'The primary EPA configuration’s label, else an Expected EPA Range, else unsorted. Its basis is shown beneath.' },
+      hint: 'The primary EPA configuration’s label, else an Expected EPA Range or vehicles.range, both shown as Est. Its basis is shown beneath.' },
     { key: 'figures.epaCityMi', label: 'EPA city range', unitGroup: 'distance', group: 'Battery & range', numeric: true, better: 'higher', bar: true, scale: 'range' },
     { key: 'figures.epaHwyMi',  label: 'EPA hwy range',  unitGroup: 'distance', group: 'Battery & range', numeric: true, better: 'higher', bar: true, scale: 'range' },
     // Its own column rather than a value that replaces Efficiency where it
@@ -164,6 +164,16 @@ const FIGURE_COLUMNS = [
     { key: 'figures.epaEfficiency', label: 'EPA efficiency', unit: 'mi/kWh', metric: ['km/kWh', MI_TO_KM],
       group: 'Battery & range', numeric: true, better: 'higher', bar: true, digits: 2, scale: 'efficiency',
       hint: 'The EPA label’s combined MPGe ÷ 33.705: miles per kWh from the wall, charging losses included, so it reads below Efficiency, which divides by the battery. The MPGe is shown beneath.' },
+    // The share of wall energy that reaches the pack: the loss inside EPA
+    // efficiency, on its own. The EPA cert's (or a curator's pinned figure),
+    // else Green NCAP's; the basis is shown beneath. Blank when neither has
+    // one — the assumed figure is only named in the note beneath, so it never
+    // sorts or reads as data.
+    // The key keeps its old name: presets and short links store it.
+    { key: 'figures.chargerEfficiency', label: 'Charger eff.', unit: '%',
+      labelFor: () => 'Charger eff.', fullLabelFor: () => 'Charger efficiency',
+      group: 'Battery & range', numeric: true, better: 'higher', digits: 1,
+      hint: 'AC charging: the share of wall energy that reaches the battery (battery energy ÷ wall energy). From the EPA certification’s own recharge test or a curator’s pinned figure, else Green NCAP’s measured recharge; the source is shown beneath. Blank where neither measured it, with the figure the calculations assume instead beneath. Not DC fast charging, which has its own loss.' },
 ];
 
 const TESTED_COLUMNS = [
@@ -201,7 +211,7 @@ const RANGE_TESTED_COLUMNS = [
     { key: 'tested.composite_range_mi', label: 'Composite range', unitGroup: 'distance', better: 'higher', digits: 0, scale: 'range',
       assumption: ['conditions'],
       labelFor: ({ conditions, units }) => `Composite range, ${speedText(conditions.speedMph, units)}`,
-      hint: 'The mean of the vehicle’s steady-state range tests, each scaled to a full pack and corrected to the speed, temperature and altitude under Assumptions, in calm air. Tests on a mixed cycle, far from the target speed, or outside the temperature band are left out: below freezing the heating a test is assumed to have used is the least certain part of the correction. A blank altitude is corrected from the assumed test altitude, and the note says so; a blank wind is calm air. How many tests made it is beneath.' },
+      hint: 'The mean of the vehicle’s steady-state range tests, each scaled to a full pack and corrected to the speed, temperature and altitude under Assumptions, in calm air on a dry road. Tests on a mixed cycle, far from the target speed, or outside the temperature band are left out: below freezing the heating a test is assumed to have used is the least certain part of the correction. A blank altitude is corrected from the assumed test altitude, and the note says so; a blank wind is calm air, and a blank rain a dry road. How many tests made it is beneath.' },
     { key: 'tested.composite_efficiency_mi_kwh', label: 'Composite efficiency', unit: 'mi/kWh', metric: ['km/kWh', MI_TO_KM],
       better: 'higher', digits: 2, scale: 'efficiency', assumption: ['conditions'],
       labelFor: ({ conditions, units }) => `Composite eff., ${speedText(conditions.speedMph, units)}`,
@@ -243,7 +253,7 @@ const WINDOW_TIME_COLUMN = {
     key: 'tested.charge_window_min', label: 'Charge time', unit: 'min', better: 'lower', digits: 0,
     group: 'Tested charging', numeric: true, bar: true, assumption: ['window'],
     labelFor: ({ windowFrom, windowTo }) => `Charge ${windowFrom}→${windowTo}%`,
-    hint: 'Minutes over the charge window set under Assumptions, from the vehicle’s default charging session (else its newest) that covers it, with the session’s temperature beneath. Where none does, the spec’s 10→80% time, marked “spec” — which answers only 10→80%. Sessions held back by the charger are left out.',
+    hint: 'Minutes over the charge window set under Assumptions, from the vehicle’s default charging session (else its newest) that covers it, with the session’s temperature beneath. Where none does, the spec’s 10→80% time, marked “spec” — which answers only 10→80%. A maker that gives only 20→80% is read as 10→80% by our tested sessions’ median ratio (about 1.11), marked “spec, from 20→80%”. Sessions held back by the charger are left out.',
 };
 
 /**
@@ -288,7 +298,7 @@ const WINDOW_TIME_COLUMN = {
  * menu only offers the ones a shown column reads — a table without a cost
  * column has no price to set.
  */
-export const DEFAULT_ASSUMPTIONS = { addDistance: 150, windowFrom: 10, windowTo: 80, homePrice: 0.17, fastPrice: 0.48, rangeBasis: 'tested' };
+export const DEFAULT_ASSUMPTIONS = { addDistance: 150, windowFrom: 10, windowTo: 80, homePrice: 0.17, fastPrice: 0.42, rangeBasis: 'tested' };
 
 /**
  * What "Time to add" prices a percent of charge at (`vt_basis`): what the
@@ -303,15 +313,15 @@ const RANGE_BASES = ['tested', 'epa'];
  * 40% and To starts at 50%.
  *
  * The price defaults are round figures near US averages in 2026 — about 17¢
- * residential and 48¢ at a DC fast charger — and the Assumptions menu says
+ * residential and 42¢ at a DC fast charger — and the Assumptions menu says
  * they are assumptions, not quotes.
  */
 export const ASSUMPTION_RANGES = {
     addDistance: { min: 50,   max: 300,  step: 25 },
     windowFrom:  { min: 0,    max: 40,   step: 5 },
     windowTo:    { min: 50,   max: 100,  step: 5 },
-    homePrice:   { min: 0.05, max: 0.60, step: 0.01 },
-    fastPrice:   { min: 0.15, max: 1.00, step: 0.01 },
+    homePrice:   { min: 0,    max: 1.00, step: 0.01 },
+    fastPrice:   { min: 0,    max: 1.50, step: 0.01 }
 };
 
 /** A value held to its slider: in range, on a step, and the default when it is not a number. */
@@ -539,6 +549,21 @@ const CALCULATED_COLUMNS = [
       traceStep: ([composite, hwy]) => ({ formula: 'pct = R_comp / R_hwy × 100', values: { R_comp: val(composite, 'mi'), R_hwy: val(hwy, 'mi', 'data') },
           note: 'R_comp is the composite range above, corrected to your target' }),
       hint: 'Composite range ÷ EPA hwy range: the vehicle’s steady-state tests, corrected to the conditions under Assumptions, against its label’s highway figure. EPA’s highway figure is not a 70 mph figure — its cycle averages about 48 mph before the label adjustment — so 100% is a reference point, not a pass mark.' },
+    // The reported range test where there is one, else EPA's highway figure:
+    // both highway figures, so a vehicle with no test still has a place on a
+    // range axis. A fallback is `stated` — the spec chart draws it as a ring.
+    { key: 'calc.highwayRange', label: 'Highway range', unitGroup: 'distance', better: 'higher', digits: 0, scale: 'range',
+      assumption: ['conditions'],
+      inputs: ['tested.range_mi', 'figures.epaHwyMi'],
+      calc: ([tested, hwy]) => tested ?? hwy,
+      // Tested: the test's own note (speed, temperature, correction) and link.
+      notesFrom: ([tested]) => (tested != null ? 'tested.range_mi' : null),
+      note: ([, hwy]) => (hwy != null ? 'EPA hwy' : null),
+      stated: ([tested, hwy]) => tested == null && hwy != null,
+      traceStep: ([tested, hwy]) => (tested != null
+          ? { formula: 'R = R_tested', values: { R_tested: val(tested, 'mi') }, note: 'R_tested is the tested range above, corrected to your target' }
+          : { formula: 'R = R_hwy', values: { R_hwy: val(hwy, 'mi', 'data') }, note: 'No range test: EPA’s highway figure' }),
+      hint: 'The tested range, else EPA’s highway range where the vehicle has no range test, marked “EPA hwy”. Both are highway figures, but not the same one: the test is at a steady speed (70 mph unless noted) and corrected to your conditions; EPA’s highway cycle averages about 48 mph before its label adjustment.' },
     { key: 'calc.pricePerMile', label: 'Price ÷ range', unit: '$/mi', metric: ['$/km', 1 / MI_TO_KM],
       better: 'lower', digits: 0,
       inputs: ['pricing.base_price_usd', 'figures.epaRangeMi'],
@@ -581,7 +606,7 @@ const CALCULATED_COLUMNS = [
       }),
       note: fastCostNote,
       noteLink: fastCostNoteLink,
-      hint: 'The DC fast-charging price set under Assumptions × 100 ÷ the battery-side efficiency, grossed up by the DC fast charging loss (Admin → Model Constants): what a session loses between the car’s port and the pack’s output, cooling, auxiliary draw and the pack’s own losses among it. A DC session bypasses the onboard charger, so it does not pay the AC charging loss the home cost carries, and the station’s own conversion is not billed. Battery-side: the label’s efficiency with the charging loss taken back out (the certification’s own where it measured one, else the fleet median), or range ÷ battery without a label. Every figure is marked est., since the session loss is an assumed average; the mark links to the page that explains it. Priced on EPA efficiency, so a highway trip, which uses more per mile, costs somewhat more.' },
+      hint: 'The DC fast-charging price set under Assumptions × 100 ÷ the battery-side efficiency, grossed up by the DC fast charging loss (Admin → Model Constants): what a session loses between the car’s port and the pack’s output, cooling, auxiliary draw and the pack’s own losses among it. A DC session bypasses the onboard charger, so it does not pay the AC charging loss the home cost carries, and the station’s own conversion is not billed. Battery-side: the label’s efficiency with the charging loss taken back out (the certification’s own where it measured one, else Green NCAP’s, else the fleet median), or range ÷ battery without a label. Every figure is marked est., since the session loss is an assumed average; the mark links to the page that explains it. Priced on EPA efficiency, so a highway trip, which uses more per mile, costs somewhat more.' },
     { key: 'calc.weightPerHp', label: 'Weight per hp', unit: 'lb/hp', metric: ['kg/kW', LBS_TO_KG / HP_TO_KW],
       better: 'lower', digits: 1,
       // The cells are kg/kW in metric, so the name follows the unit.
@@ -735,6 +760,11 @@ const present = (v) => (v === '' || v === undefined ? null : v);
  * One row per vehicle, each value resolved once.
  *
  * @param {Array} vehicles  as AppContext provides them (resolved figures attached)
+ *        — the fleet, which spec inheritance looks the source vehicle up in
+ * @param {Array} [opts.only]  build rows for just these vehicles of the fleet, matched by id (#500).
+ *        A row is the same either way, `index` included: it is the vehicle's place
+ *        in `vehicles`. Everything else a row reads is its own, so a view that
+ *        shows a few vehicles need not build the fleet's.
  * @param {Object} [opts.performance]  groupPerformanceByVehicle output, or null
  *        while it loads — tested columns are then empty, not zero
  * @param {Object} [opts.assumptions]  the reader's inputs to calculated columns
@@ -748,9 +778,13 @@ const present = (v) => (v === '' || v === undefined ? null : v);
  *          `notes` holds the basis or source shown beneath a figure; `tests`
  *          the test behind it, where one is (testDetails.js TestReference)
  */
-export function buildVehicleRows(vehicles = [], { performance = null, assumptions = DEFAULT_ASSUMPTIONS, units = 'imperial', platformsById = null, sessionOf = () => null, correctionTarget = DEFAULT_CORRECTION_TARGET, correctionMode = DEFAULT_READER_MODE } = {}) {
+export function buildVehicleRows(vehicles = [], { only = null, performance = null, assumptions = DEFAULT_ASSUMPTIONS, units = 'imperial', platformsById = null, sessionOf = () => null, correctionTarget = DEFAULT_CORRECTION_TARGET, correctionMode = DEFAULT_READER_MODE } = {}) {
     const calcContext = assumptionContext(assumptions, units, correctionTarget, correctionMode);
-    return vehicles.map((vehicle, index) => vehicleRow(vehicle, index, vehicles, calcContext, { performance, units, platformsById, sessionOf }));
+    const build = (vehicle, index) => vehicleRow(vehicle, index, vehicles, calcContext, { performance, units, platformsById, sessionOf });
+    if (!only) return vehicles.map(build);
+    // Matched by id: a view's vehicles may be its own copies of the fleet's.
+    const place = new Map(vehicles.map((v, i) => [v.id, i]));
+    return only.filter(v => place.has(v.id)).map(v => { const i = place.get(v.id); return build(vehicles[i], i); });
 }
 
 /**
@@ -790,6 +824,9 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         // The test behind a figure, where one stands behind it (testDetails.js):
         // its note links to it, and hovering the cell restates it.
         const tests = {};
+        // A figure in a tested column that came from a stated one instead (the
+        // spec's charge time, EPA's highway range): `{ [key]: true }`.
+        const stated = {};
 
         for (const col of SPEC_COLUMNS) {
             const [category, field] = col.spec;
@@ -829,6 +866,12 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const mpge = vehicle.epaRange?.combinedMpge ?? null;
         values['figures.epaEfficiency'] = mpge ? mpge / MPG_E_CONVERSION : null;
         notes['figures.epaEfficiency'] = mpge ? `${Math.round(mpge)} MPGe` : null;
+        const chargerEff = vehicle.chargerEfficiency;
+        values['figures.chargerEfficiency'] = chargerEff?.value > 0 ? chargerEff.value * 100 : null;
+        // Without one, the cell stays blank and the note says what the
+        // calculations use instead, so the assumed figure never sorts as data.
+        notes['figures.chargerEfficiency'] = CHARGER_EFF_BASIS[chargerEff?.basis]?.label
+            ?? `${Math.round(ASSUMED_CHARGER_EFF * 1000) / 10}% assumed`;
 
         const whenNewTrace = trace && traceGroup(trace, columns, ['tested.when_new_range_mi', 'tested.capacity_retention'], 'When-new range and capacity retention');
         const whenNew = whenNewRange(vehicle, whenNewTrace);
@@ -896,6 +939,7 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const charge = chargeWindowTime(vehicle, specs, calcContext, units);
         values[WINDOW_TIME_COLUMN.key] = charge.minutes;
         notes[WINDOW_TIME_COLUMN.key] = charge.note;
+        if (charge.stated) stated[WINDOW_TIME_COLUMN.key] = true;
         const chargeTest = charge.tested
             ? chargeTimeTestReference(vehicle, charge.tested, { from: calcContext.windowFrom, to: calcContext.windowTo }, units)
             : null;
@@ -936,8 +980,8 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const extra = {
             chargeSummary: charge.summary,
             addSummary: addTested.run?.charge_summary ?? null,
-            specMin: num(specs?.charging?.charge_time_10_to_80_pct_min),
-            chargerEff: num(vehicle.epaRange?.chargerEfficiency),
+            specMin: specChargeTime(specs)?.minutes ?? null,
+            chargerEff: num(vehicle.chargerEfficiency?.value),
         };
         for (const col of CALCULATED_COLUMNS) {
             const inputs = col.inputs.map(k => num(values[k]));
@@ -952,10 +996,12 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
             const isAdd = col.key === 'calc.timeToAdd';
             const usedSummary = isAdd ? extra.addSummary : charge.summary;
             const fromTest = col.charging && usedSummary && values[col.key] != null;
+            if (col.stated?.(inputs)) stated[col.key] = true;
             // A ratio over one tested figure says what that figure says beneath it.
-            if (col.notesFrom) {
-                notes[col.key] = values[col.key] != null ? notes[col.notesFrom] ?? null : null;
-                tests[col.key] = values[col.key] != null ? tests[col.notesFrom] ?? null : null;
+            const notesFrom = typeof col.notesFrom === 'function' ? col.notesFrom(inputs) : col.notesFrom;
+            if (notesFrom) {
+                notes[col.key] = values[col.key] != null ? notes[notesFrom] ?? null : null;
+                tests[col.key] = values[col.key] != null ? tests[notesFrom] ?? null : null;
                 continue;
             }
             notes[col.key] = col.note?.(inputs, calcContext, extra) ?? (fromTest ? 'tested' : null);
@@ -972,7 +1018,7 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         // results are worked out, not entered, and nobody flags them.
         const flagged = new Set((vehicle.flagged_specs ?? []).filter(k => BY_KEY.get(k)?.spec));
 
-        return { id: vehicle.id, index, vehicle, values, notes, links, tests, flagged, whenNew };
+        return { id: vehicle.id, index, vehicle, values, notes, links, tests, stated, flagged, whenNew };
 }
 
 /**
@@ -1000,11 +1046,24 @@ function chargeWindowTime(vehicle, specs, { windowFrom, windowTo, isSpecWindow }
             preconditionedNote(tested.run.preconditioned)];
         return { minutes: tested.minutes, note: parts.filter(Boolean).join(' · ') || 'tested', summary: tested.run.charge_summary, tested };
     }
-    const spec = num(specs?.charging?.charge_time_10_to_80_pct_min);
-    if (spec > 0 && isSpecWindow) return { minutes: spec, note: 'spec', summary: null };
+    const spec = specChargeTime(specs);
+    if (spec && isSpecWindow) {
+        return { minutes: spec.minutes, note: spec.from20 ? 'spec, from 20→80%' : 'spec', summary: null, stated: true };
+    }
     const why = tested.limitedOut ? 'tests charger-limited'
-        : spec > 0 ? `spec gives ${SPEC_WINDOW.from}→${SPEC_WINDOW.to}% only` : null;
+        : spec ? `spec gives ${SPEC_WINDOW.from}→${SPEC_WINDOW.to}% only` : null;
     return { minutes: null, note: why, summary: null };
+}
+
+/**
+ * The maker's 10→80% time: as stated, else a stated 20→80% read as 10→80% by
+ * the fleet's own ratio (CHARGE_10_80_PER_20_80). Null when it gives neither.
+ */
+function specChargeTime(specs) {
+    const ten = num(specs?.charging?.charge_time_10_to_80_pct_min);
+    if (ten > 0) return { minutes: ten, from20: false };
+    const twenty = num(specs?.charging?.charge_time_20_to_80_pct_min);
+    return twenty > 0 ? { minutes: twenty * CHARGE_10_80_PER_20_80, from20: true } : null;
 }
 
 const temperatureText = (f, units) => (units === 'metric' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${Math.round(f)}°F`);

@@ -4,7 +4,10 @@ import MarkdownText from '../MarkdownText';
 import { useAppContext } from '../../context/AppContext';
 import { useInView } from '../../hooks/useInView';
 import PresentedVehicleTable from '../vehicles/PresentedVehicleTable';
+import { applyVehicleBases } from '../../utils/vehicleBase';
 import { chartStateOf, defaultChartTitle, vehiclesInOrder, explicitChartParams } from '../../utils/featuredComparisons';
+import { plotsAll } from '../../utils/specChart';
+import { decodeVehicleFilters } from '../../utils/vehicleFilters';
 
 /**
  * One chart of a featured comparison, drawn on Home from its saved settings.
@@ -32,13 +35,19 @@ export default function FeaturedChartPanel({ comparison, index, onOpen }) {
     const [roadTripConfig, setRoadTripConfig] = useState(() => seed?.roadTripConfig);
     const [epaConfig, setEpaConfig] = useState(() => seed?.epaConfig);
 
+    // With the saved chart's session bases on, as App gives the live charts theirs.
+    const drawn = useMemo(() => applyVehicleBases(vehicles, chartConfig?.vehicleBases), [vehicles, chartConfig?.vehicleBases]);
+    // A spec chart on All plots every vehicle its link's filters leave.
+    const filters = useMemo(() => decodeVehicleFilters(chart?.params), [chart?.params]);
+
     if (!seed || !chart) return null;
     // In the comparison's order: it is the order the series are drawn and listed in.
-    const shown = vehiclesInOrder(seed.vehicleIds, vehicles);
+    const shown = vehiclesInOrder(seed.vehicleIds, drawn);
 
     // The vehicle table is not a chart: it has no frame to size, and a table is too
     // wide for half a row, so its panel takes the whole row.
     const isTable = seed.chartMode === 'specstable';
+    const all = plotsAll(chartConfig, seed.chartMode);
 
     return (
         <section ref={ref} className={`home-panel${isTable ? ' is-wide' : ''}`} aria-label={chart.title}>
@@ -62,9 +71,10 @@ export default function FeaturedChartPanel({ comparison, index, onOpen }) {
                         onOpen={onOpen}
                     />
                 )}
-                {near && !isTable && shown.length > 0 && (
+                {near && !isTable && (shown.length > 0 || all) && (
                     <PresentedChart
-                        vehicles={shown}
+                        vehicles={all ? drawn : shown}
+                        vehicleFilters={filters}
                         selectedVehicles={shown.map(v => v.id)}
                         chartMode={seed.chartMode}
                         chartConfig={chartConfig}
@@ -79,7 +89,7 @@ export default function FeaturedChartPanel({ comparison, index, onOpen }) {
                         costToDrive={seed.costToDrive}
                     />
                 )}
-                {near && !isTable && shown.length === 0 && (
+                {near && !isTable && shown.length === 0 && !all && (
                     <p className="text-note">None of this comparison's vehicles are available any more.</p>
                 )}
                 {/* Over the chart, so a click anywhere on the panel opens it. Not over

@@ -21,9 +21,10 @@ import { correctionSummary, DEFAULT_CORRECTION_TARGET } from '../../utils/correc
  */
 export default function SpecChartSidebar({
     scatter, scope, canFilter, onScopeChange, selectedCount, allVehicles, filters, onFiltersChange, filterCtx, shownCount,
-    kindSwitch, columns, tableKeys, units, barField, axes, onBar, onAxes,
+    kindSwitch, wholeList = false, columns, tableKeys, units, barField, axes, onBar, onAxes,
     fieldsOpen, onFieldsOpenChange, plottedKeys,
     assumptions, onAssumptionsChange, correctionMode, correctionTarget, setChartConfig,
+    medians = true, onMediansChange,
 }) {
     const [assumptionsOpen, setAssumptionsOpen] = useRememberedOpen('spec-chart-assumptions', false);
     const needed = assumptionsFor(plottedKeys);
@@ -75,7 +76,7 @@ export default function SpecChartSidebar({
                 />
                 {fieldsOpen && (
                     scatter
-                        ? <FieldPicker mode="dual" columns={columns} tableKeys={tableKeys} unitOf={unitOf} axes={axes} onChange={onAxes} />
+                        ? <FieldPicker mode="dual" whole={wholeList} columns={columns} tableKeys={tableKeys} unitOf={unitOf} axes={axes} onChange={onAxes} />
                         : <FieldPicker mode="single" columns={columns} tableKeys={tableKeys} unitOf={unitOf} value={barField} onChange={onBar} />
                 )}
             </div>
@@ -108,9 +109,21 @@ export default function SpecChartSidebar({
                 </div>
             )}
 
-            {corrects && (
-                <SidebarDisplaySection title="Display and corrections" active={correctionMode !== 'none'} summary={correctionSummary(correctionMode, correctionTarget, units)}>
-                    <CorrectionControl mode={correctionMode} target={correctionTarget} setChartConfig={setChartConfig} />
+            {(scatter || corrects) && (
+                <SidebarDisplaySection
+                    title={corrects ? 'Display and corrections' : 'Display'}
+                    active={corrects && correctionMode !== 'none'}
+                    summary={corrects ? correctionSummary(correctionMode, correctionTarget, units) : null}
+                >
+                    {scatter && (
+                        <div className="display-grid">
+                            <label className="toggle-label" title="A dashed line at each axis's median, across the vehicles plotted">
+                                <input type="checkbox" checked={medians} onChange={e => onMediansChange(e.target.checked)} />
+                                Medians
+                            </label>
+                        </div>
+                    )}
+                    {corrects && <CorrectionControl mode={correctionMode} target={correctionTarget} setChartConfig={setChartConfig} commitOnRelease />}
                 </SidebarDisplaySection>
             )}
         </aside>

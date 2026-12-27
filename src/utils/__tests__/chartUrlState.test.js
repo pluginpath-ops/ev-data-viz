@@ -2,11 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import {
     parseChartUrl, buildChartParams, chartConfigFromParsed, chartQueryString, withDefaultsWrittenOut,
-    RANGE_CHART_TYPES, DEFAULT_RANGE_CHART_TYPE, DEFAULT_EFFICIENCY_UNIT, DEFAULT_COMPARE_ORIENTATION,
+    RANGE_CHART_TYPES, DEFAULT_RANGE_CHART_TYPE, HOME_CHARGER_CHARTS, DEFAULT_EFFICIENCY_UNIT, DEFAULT_COMPARE_ORIENTATION,
 } from '../chartUrlState';
 import { DEFAULT_READER_MODE, DEFAULT_CORRECTION_TARGET } from '../correctionSettings';
 import { defaultChartConfig, defaultCompareConfig, defaultRoadTripConfig } from '../chartDefaults';
 import { AXIS_LIMIT_CHARTS, axisLimitsOf } from '../axisLimits';
+import { openSettingsKey } from '../settingsKey';
 
 const baseConfig = () => ({
     xAxis: 'soc', yAxis: 'chargeRate', y2Axis: null, selectedRuns: [],
@@ -26,6 +27,39 @@ const baseState = (over = {}) => ({
     ...over,
 });
 const build = over => buildChartParams(baseState(over)).toString();
+
+describe('which vehicles a spec chart plots, in its link', () => {
+    const view = 'specifications';
+    const scopeOf = (q) => chartConfigFromParsed(parseChartUrl(q).chart, baseConfig()).specScope ?? null;
+
+    it('writes the scope only where it is not the mode\'s own', () => {
+        const at = (chartMode, over) => new URLSearchParams(build({ view, chartMode, chartConfig: { ...baseConfig(), ...over } }));
+        expect(at('chargevrange', {}).get('ss')).toBeNull();                              // All, its own
+        expect(at('chargevrange', { chargeRangeScope: 'selection' }).get('ss')).toBe('sel');
+        expect(at('specscatter', {}).get('ss')).toBeNull();                               // the selection, its own
+        expect(at('specscatter', { specScope: 'all' }).get('ss')).toBe('all');
+        expect(at('specs', { specScope: 'all' }).get('ss')).toBe('all');
+    });
+
+    it('writes and reads Charge vs Range\'s own axes, apart from the Specifications scatter\'s', () => {
+        const q = at => new URLSearchParams(build({ view: 'efficiency', chartMode: 'chargevrange',
+            chartConfig: { ...baseConfig(), scatterXField: 'year', chargeRangeX: 'calc.highwayRange', ...at } }));
+        expect(q({}).get('scx')).toBe('calc.highwayRange');
+        const read = (search) => chartConfigFromParsed(parseChartUrl(search).chart, baseConfig());
+        const back = read('tab=efficiency&m=chargevrange&scx=tested.range_mi&scy=calc.highwayRange');
+        expect(back.chargeRangeX).toBe('tested.range_mi');
+        expect(back.chargeRangeY).toBe('calc.highwayRange');
+        expect(back.scatterXField).toBeNull();
+    });
+
+    it('reads an absent scope as the mode\'s own, and sel as the selection', () => {
+        expect(scopeOf('tab=specifications&m=specscatter')).toBeNull();
+        expect(scopeOf('tab=specifications&m=specs&ss=all')).toBe('all');
+        const charge = (q) => chartConfigFromParsed(parseChartUrl(q).chart, baseConfig()).chargeRangeScope ?? null;
+        expect(charge('tab=efficiency&m=chargevrange')).toBeNull();
+        expect(charge('tab=efficiency&m=chargevrange&ss=sel')).toBe('selection');
+    });
+});
 
 describe('an untouched chart keeps a short link', () => {
     it('writes the tab and the axes, and none of the new keys', () => {
@@ -100,6 +134,65 @@ describe('Range & Efficiency', () => {
         const keys = [...view.slice(view.indexOf('const CHART_TYPES')).matchAll(/key: '([^']+)'/g)]
             .map(m => m[1]).slice(0, RANGE_CHART_TYPES.length);
         expect(keys).toEqual(RANGE_CHART_TYPES);
+    });
+});
+
+describe('Size chart', () => {
+    it('writes the front view and an anchor off the default, and reads them back', () => {
+        const q = build({ chartMode: 'specsize', chartConfig: { ...baseConfig(), sizeView: 'front', sizeAnchor: 'rearAxle' } });
+        expect(q).toContain('sv=front');
+        expect(q).toContain('sa=rearAxle');
+        const cfg = chartConfigFromParsed(parseChartUrl(q).chart, baseConfig());
+        expect(cfg.sizeView).toBe('front');
+        expect(cfg.sizeAnchor).toBe('rearAxle');
+    });
+
+    it('leaves the defaults out, reads absent as them, and drops what it does not know', () => {
+        const q = build({ chartMode: 'specsize', chartConfig: { ...baseConfig(), sizeView: 'side', sizeAnchor: 'front' } });
+        expect(q).not.toContain('sv=');
+        expect(q).not.toContain('sa=');
+        const stale = { ...baseConfig(), sizeView: 'front', sizeAnchor: 'rear' };
+        const cfg = chartConfigFromParsed(parseChartUrl(q).chart, stale);
+        expect([cfg.sizeView, cfg.sizeAnchor]).toEqual(['side', 'front']);
+        expect(parseChartUrl('tab=specifications&m=specsize&sv=top&sa=roof').chart).toMatchObject({ sizeView: null, sizeAnchor: null });
+    });
+
+    it('writes its defaults out for a short link', () => {
+        const out = new URLSearchParams(withDefaultsWrittenOut('tab=specifications&m=specsize'));
+        expect([out.get('sv'), out.get('sa'), out.get('sd')]).toEqual(['side', 'front', 'photos']);
+    });
+
+    it('writes Outlines, reads it back, and reads absent as Photos', () => {
+        const q = build({ chartMode: 'specsize', chartConfig: { ...baseConfig(), sizeDraw: 'outlines' } });
+        expect(q).toContain('sd=outlines');
+        expect(chartConfigFromParsed(parseChartUrl(q).chart, baseConfig()).sizeDraw).toBe('outlines');
+        const plain = build({ chartMode: 'specsize', chartConfig: { ...baseConfig(), sizeDraw: 'photos' } });
+        expect(plain).not.toContain('sd=');
+        expect(chartConfigFromParsed(parseChartUrl(plain).chart, { ...baseConfig(), sizeDraw: 'outlines' }).sizeDraw).toBe('photos');
+    });
+});
+
+describe('Home Charger', () => {
+    const base = { ...baseConfig(), homeChargerChart: 'cost' };
+    it('writes the time chart and reads it back', () => {
+        const q = build({ chartMode: 'drivecharger', chartConfig: { ...base, homeChargerChart: 'time' } });
+        expect(q).toContain('hc=time');
+        const { chart } = parseChartUrl(q);
+        expect(chartConfigFromParsed(chart, baseConfig()).homeChargerChart).toBe('time');
+    });
+
+    it('leaves the cost chart, the default, out of the address, and reads absent as cost', () => {
+        const q = build({ chartMode: 'drivecharger', chartConfig: base });
+        expect(q).not.toContain('hc=');
+        const stale = { ...baseConfig(), homeChargerChart: 'time' };
+        expect(chartConfigFromParsed(parseChartUrl(q).chart, stale).homeChargerChart).toBe('cost');
+    });
+
+    it('is written on Home Charger links only, and drops a chart it does not know', () => {
+        expect(build({ chartMode: 'drivecharger', chartConfig: { ...base, homeChargerChart: 'time' } })).toContain('hc=time');
+        expect(build({ chartMode: 'drivecost', chartConfig: { ...base, homeChargerChart: 'time' } })).not.toContain('hc=');
+        expect(parseChartUrl('tab=cost&m=drivecharger&hc=pie').chart.homeChargerChart).toBeNull();
+        expect(HOME_CHARGER_CHARTS).toEqual(['cost', 'time']);
     });
 });
 
@@ -323,5 +416,115 @@ describe('the address bar leaves out what a fresh page would show (#476)', () =>
         expect(out.get('rt_ya')).toBe(defaultRoadTripConfig().yAxis);
         expect(out.has('rt_te')).toBe(false);
         expect(withDefaultsWrittenOut('tab=efficiency&m=range&r=5')).toBe('tab=efficiency&m=range&r=5');
+    });
+});
+
+describe('a link carries how the chart draws, in its settings key', () => {
+    const colored = (over = {}) => ({
+        ...baseConfig(), seriesPalette: 'evbench', handSet: false, vehicleBases: {}, colorPicks: {}, ...over,
+    });
+    const settingsOf = q => openSettingsKey(q);
+
+    it('writes no key for a chart drawn the default way', () => {
+        expect(new URLSearchParams(build({ chartConfig: colored(), selectedVehicles: [3] })).has('sk')).toBe(false);
+    });
+
+    it('packs the settings into sk, after the readable parameters', () => {
+        const q = build({ chartMode: 'range', chartConfig: colored({ seriesPalette: 'okabe-ito', verboseLabels: true }), selectedVehicles: [3] });
+        const keys = [...new URLSearchParams(q).keys()];
+        expect(keys.at(-1)).toBe('sk');
+        expect(keys).not.toContain('pal');
+        const s = settingsOf(q);
+        expect(s.get('pal')).toBe('okabe-ito');
+        expect(s.get('vl')).toBe('1');
+    });
+
+    it('round-trips the palette, the selected vehicles\' bases, the chart\'s picks and Road Trip\'s settings', () => {
+        const chartConfig = colored({
+            seriesPalette: 'okabe-ito',
+            vehicleBases: { 3: '#112233', 9: '#445566' },   // 9 is not selected
+            handSet: true,
+            colorPicks: { roadtrip: { key: '3,4', map: { '434::351': '#aabbcc', 434: '#ddeeff' } } },
+        });
+        const roadTripConfig = {
+            selected: ['434::351'], destinationMinSoc: 20,
+            perRun: { '434::351': { minSoc: 5, legDistance: 120 } }, testSpread: true,
+        };
+        const q = chartQueryString(buildChartParams(baseState({ chartMode: 'roadtrip', chartConfig, selectedVehicles: [4, 3], roadTripConfig })));
+        expect(settingsOf(q).get('vb')).toBe('3:112233');
+
+        const parsed = parseChartUrl(q);
+        expect(parsed.roadTrip).toMatchObject(roadTripConfig);
+        const applied = chartConfigFromParsed(parsed.chart, defaultChartConfig(), [3, 4]);
+        expect(applied.seriesPalette).toBe('okabe-ito');
+        expect(applied.vehicleBases).toEqual({ 3: '#112233' });
+        expect(applied.handSet).toBe(true);
+        expect(applied.colorPicks.roadtrip).toEqual({ key: '3,4', map: { '434::351': '#aabbcc', 434: '#ddeeff' } });
+    });
+
+    it('round-trips a view\'s group of settings, merged over the config\'s own', () => {
+        const chartConfig = colored({ perfCurve: { grouping: 'all', pickedRunIds: [7, 8], colorEdits: { 7: '#aabbcc' }, showG: true } });
+        const q = build({ chartMode: 'perfcurve', chartConfig, selectedVehicles: [3] });
+        const applied = chartConfigFromParsed(parseChartUrl(q).chart, { ...defaultChartConfig(), perfCurve: { showPublished: false } });
+        expect(applied.perfCurve).toEqual({ showPublished: false, grouping: 'all', pickedRunIds: [7, 8], colorEdits: { 7: '#aabbcc' }, showG: true });
+    });
+
+    it('writes a chart\'s own settings only for that chart', () => {
+        const chartConfig = colored({ perfCurve: { showG: true }, sizeGrid: false });
+        expect(settingsOf(build({ chartMode: 'range', chartConfig, selectedVehicles: [3] })).has('pv_g')).toBe(false);
+        expect(settingsOf(build({ chartMode: 'specsize', chartConfig, selectedVehicles: [3] })).get('sz_g')).toBe('0');
+    });
+
+    it('leaves parked picks, and picks made for another vehicle set, out', () => {
+        const picks = { charging: { key: '3', map: { 11: '#aabbcc' } } };
+        const parked = build({ chartConfig: colored({ colorPicks: picks }), selectedVehicles: [3] });
+        expect(settingsOf(parked).has('col')).toBe(false);
+        const otherSet = build({ chartConfig: colored({ handSet: true, colorPicks: picks }), selectedVehicles: [3, 4] });
+        expect(settingsOf(otherSet).has('col')).toBe(false);
+    });
+
+    it('carries picks and routing only for the rows on the chart', () => {
+        const chartConfig = colored({
+            handSet: true,
+            colorPicks: { roadtrip: { key: '3', map: { '434::351': '#aabbcc', 434: '#ddeeff', 500: '#123456' } } },
+        });
+        const roadTripConfig = {
+            selected: ['434::351'],
+            perRun: { '434::351': { minSoc: 5 }, '500::': { minSoc: 8 } },   // 500 was unticked
+        };
+        const q = chartQueryString(buildChartParams(baseState({ chartMode: 'roadtrip', chartConfig, selectedVehicles: [3], roadTripConfig })));
+        const s = settingsOf(q);
+        expect(s.get('col')).toBe('434:ddeeff,434::351:aabbcc');   // 500 is gone
+        expect(parseChartUrl(q).roadTrip.perRun).toEqual({ '434::351': { minSoc: 5 } });
+
+        const charging = build({
+            chartConfig: colored({ handSet: true, selectedRuns: [11], colorPicks: { charging: { key: '3', map: { 11: '#aabbcc', 12: '#ddeeff' } } } }),
+            selectedVehicles: [3],
+        });
+        expect(settingsOf(charging).get('col')).toBe('11:aabbcc');
+    });
+
+    it('reads the same settings unpacked, as a short link and a featured comparison hold them', () => {
+        expect(parseChartUrl('tab=efficiency&m=range&pal=okabe-ito&vl=1').chart.settings)
+            .toEqual({ seriesPalette: 'okabe-ito', verboseLabels: true });
+    });
+
+    it('opens a link with no picks with hand-set off', () => {
+        const applied = chartConfigFromParsed(parseChartUrl('tab=efficiency&m=range').chart,
+            { ...defaultChartConfig(), handSet: true });
+        expect(applied.handSet).toBe(false);
+    });
+
+    it('drops what it cannot read, and opens the chart anyway', () => {
+        expect(parseChartUrl('tab=efficiency&pal=rainbow&pc_bm=sideways').chart.settings).toEqual({});
+        expect(parseChartUrl('tab=efficiency&m=range&sk=1.!!').chart.chartMode).toBe('range');
+        expect(parseChartUrl('tab=efficiency&m=range&sk=9.AAAA').chart.settings).toEqual({});
+    });
+
+    it('a short link packs the settings flat, not a key inside a key', () => {
+        const q = build({ chartMode: 'range', chartConfig: colored({ seriesPalette: 'okabe-ito' }), selectedVehicles: [3] });
+        const written = new URLSearchParams(withDefaultsWrittenOut(q));
+        expect(written.has('sk')).toBe(false);
+        expect(written.get('pal')).toBe('okabe-ito');
     });
 });

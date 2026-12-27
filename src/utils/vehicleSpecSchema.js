@@ -119,13 +119,30 @@ export const SPEC_CATEGORIES = [
         ],
     },
     {
+        // The Size chart draws from these (utils/vehicleProfile.js). Rear
+        // overhang is not a field: it is length − wheelbase − front overhang,
+        // and a second home for it could disagree with the other three.
         key: 'dimensions',
         label: 'Exterior Dimensions',
         fields: [
+            { key: 'body_style',          label: 'Body Style',              type: 'enum',
+              options: ['Sedan', 'Hatchback', 'Wagon', 'Crossover', 'SUV', 'Pickup', 'Van'],
+              hint: 'The outline the Size chart draws.' },
             { key: 'length_in',           label: 'Length (in)',             type: 'number', unitGroup: 'dimension' },
-            { key: 'width_in',            label: 'Width (in)',              type: 'number', unitGroup: 'dimension' },
+            // Published widths mix the two: some count the mirrors, some not.
+            // This one never does; the mirrors have their own field.
+            { key: 'width_in',            label: 'Width, excl. Mirrors (in)', type: 'number', unitGroup: 'dimension', tableLabel: 'Width',
+              hint: 'Body width without mirrors (or with them folded). A figure that counts the mirrors goes in Width incl. Mirrors.' },
+            { key: 'width_mirrors_in',    label: 'Width incl. Mirrors (in)', type: 'number', unitGroup: 'dimension', tableLabel: 'Width w/ mirrors',
+              hint: 'Overall width with the mirrors out.' },
             { key: 'height_in',           label: 'Height (in)',             type: 'number', unitGroup: 'dimension' },
             { key: 'wheelbase_in',        label: 'Wheelbase (in)',          type: 'number', unitGroup: 'dimension' },
+            { key: 'front_overhang_in',   label: 'Front Overhang (in)',     type: 'number', unitGroup: 'dimension',
+              hint: 'Front bumper to the center of the front wheel. Places the axles on the Size chart.' },
+            { key: 'track_front_in',      label: 'Front Track (in)',        type: 'number', unitGroup: 'dimension',
+              hint: 'Center of one front tire to the center of the other.' },
+            { key: 'track_rear_in',       label: 'Rear Track (in)',         type: 'number', unitGroup: 'dimension',
+              hint: 'Center of one rear tire to the center of the other.' },
             { key: 'ground_clearance_in', label: 'Ground Clearance (in)',   type: 'number', unitGroup: 'dimension' },
             { key: 'bed_length_in',       label: 'Truck Bed Length (in)',   type: 'number', unitGroup: 'dimension' },
         ],
@@ -169,6 +186,9 @@ export const SPEC_CATEGORIES = [
             { key: 'max_dc_kw',                   label: 'Max DC Charge Rate (kW)',        type: 'number', unit: 'kW', better: 'higher', tableLabel: 'Max DC charge' },
             { key: 'max_ac_kw',                   label: 'Max AC Charge Rate (kW)',        type: 'number', unit: 'kW', better: 'higher', tableLabel: 'Max AC charge' },
             { key: 'charge_time_10_to_80_pct_min',label: 'Charge Time 10→80% (min)',       type: 'number', unit: 'min', better: 'lower', tableLabel: 'Charge 10→80%' },
+            // For a maker that quotes only 20→80%: read as a 10→80% time by
+            // CHARGE_10_80_PER_20_80 where 10→80% is blank (vehicleTable.js).
+            { key: 'charge_time_20_to_80_pct_min',label: 'Charge Time 20→80% (min)',       type: 'number', unit: 'min', better: 'lower', tableLabel: 'Charge 20→80%' },
             { key: 'charge_port',                 label: 'Charge Port',                   type: 'enum',
               options: ['NACS', 'CCS1', 'CHAdeMO', 'Type 2'] },
             { key: 'v2l',                         label: 'Vehicle-to-Load (V2L)',          type: 'boolean', tableLabel: 'V2L' },
@@ -205,6 +225,16 @@ export const SPEC_CATEGORIES = [
             { key: 'preconditioning',             label: 'Battery Preconditioning',        type: 'enum',
               options: ['None', 'Manual', 'Automatic (nav-triggered)', 'Both'], tableLabel: 'Preconditioning' },
             { key: 'heat_pump',                   label: 'Heat Pump',                      type: 'boolean' },
+            // What a PARKED car loses to its own electronics, sleep modes and
+            // security features. Cost & Time takes it only while the car is
+            // parked and falls back to the site's figure (1% a day) when blank.
+            // Cars run about 0–3% a day. The note says where the figure came
+            // from and how the car was set up (Sentry, Gear Guard, sleep).
+            { key: 'phantom_drain_pct_day',       label: 'Phantom Drain (% per day)',      type: 'number', unit: '%',
+              better: 'lower', tableLabel: 'Phantom drain',
+              hint: 'The share of the battery the car loses in a day while parked: its electronics, sleep modes and security features, not driving or charging. About 0–3% a day. Cost & Time uses it for this car; blank uses the site default.' },
+            { key: 'phantom_drain_note',          label: 'Phantom Drain — Source & Setup', type: 'text', tableLabel: 'Drain source',
+              hint: 'Where the figure came from, over how many parked hours, and the settings behind it (Sentry, Gear Guard, sleep mode, cabin overheat).' },
         ],
     },
     {

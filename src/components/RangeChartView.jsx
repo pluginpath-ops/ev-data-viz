@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useEffect, useRef, useMemo } from 'react';
 import SidebarDisplaySection from './SidebarDisplaySection';
 import Chart from 'chart.js/auto';
 import AxisScaleControls from './AxisScaleControls';
@@ -11,8 +11,8 @@ import { whenNewRangeOfRun } from '../utils/testedRange';
 import { fullPackRange } from '../utils/fullPackRange';
 import { vehicleLabel } from '../utils/specHelpers';
 import { buildSeriesLabels, buildVehicleLabels } from '../utils/seriesLabel';
-import { correctRunDistance, correctionNote } from '../utils/conditionCorrection';
-import { correctionCaption, correctionSummary } from '../utils/correctionSettings';
+import { correctRunDistance, correctionNote, correctionBreakdown, runConditions } from '../utils/conditionCorrection';
+import { correctionCaption, correctionSummary, correctionBoxText, correctionTooltipLines } from '../utils/correctionSettings';
 import { sessionFor } from '../utils/testSessions';
 import CorrectionControl from './CorrectionControl';
 import VerboseLabelToggle from './VerboseLabelToggle';
@@ -45,6 +45,7 @@ import { PRESENTED_HEIGHT } from '../utils/presentedHeight';
 import FeatureChartButton from './home/FeatureChartButton';
 import CopyPngButton from './charts/CopyPngButton';
 import CopyLinkButton from './charts/CopyLinkButton';
+import { vehicleSetKey, colorPicksSetter } from '../utils/colorPicks';
 
 // ── Chart type definitions ────────────────────────────────────────────────────
 const CHART_TYPES = [
@@ -82,7 +83,7 @@ const hasDataForType = (run, type) => {
 // behavior, and the reason a run could be switched off here and come back.
 export default function RangeChartView({ selectedVehicles, selectedRuns, toggleRun, setChartConfig, presentationMode = false, palette = DEFAULT_SERIES_PALETTE,
     chartType = DEFAULT_RANGE_CHART_TYPE, effUnit = DEFAULT_EFFICIENCY_UNIT,
-    handSet = false, verboseLabels = false, correctionMode = 'none', correctionTarget = undefined, testSpread = true }) {
+    handSet = false, colorPicks = null, showPoints = true, verboseLabels = false, correctionMode = 'none', correctionTarget = undefined, testSpread = true }) {
     const { units, testSessions } = useAppContext();
     const { isDark } = useTheme();
     const chartRef      = useRef(null);
@@ -97,7 +98,10 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
     // In chartConfig (#478), so a chart link, a Home panel and the pop-out all
     // draw with the limits the sender set; this view used to keep them here.
     const { limits: { xMin, xMax, yMin, yMax }, setLimit, resetLimits } = useAxisLimits('range');
-    const [showPoints,       setShowPoints]       = useState(true);
+    // Its own, apart from Charging Curves' Points: on by default here, where a
+    // bar or a sparse line reads better with its marks. In chartConfig
+    // (`rangePoints`) so the link carries it.
+    const setShowPoints = on => setChartConfig(prev => ({ ...prev, rangePoints: on }));
 
     // Reset all scale overrides (back to defaults) when switching chart types,
     // since axis semantics change between chart types.
@@ -122,7 +126,13 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
         return {
             ...base,
             distance_miles: distanceMiles,
-            _correction: { ...result, note: correctionNote(result) },
+            // The distance as driven: the bar's "Tested" figure is drawn from it.
+            _testedDistanceMiles: r.distance_miles,
+            _correction: {
+                ...result, note: correctionNote(result),
+                // Each condition on its own, for the bar's Correction box.
+                breakdown: correctionBreakdown(runConditions(r, session), { mode: correctionMode, target: correctionTarget }),
+            },
         };
     };
     const allRangeRuns = selectedVehicles.flatMap(v => filterRangeRuns(v.runs).map(r => corrected(v, r)));
@@ -158,9 +168,12 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
         handSet,
         onHandSet: on => setChartConfig(prev => ({ ...prev, handSet: on })),
         palette,
-        resetKey: selectedVehicles.map(v => v.id).join(','),
+        resetKey: vehicleSetKey(selectedVehicles.map(v => v.id)),
         vehicles: selectedVehicles,
         plottedIds: selectedRangeRuns.map(r => r.id),
+        chart: 'range',
+        colorPicks,
+        setColorPicks: colorPicksSetter(setChartConfig),
     });
 
     // Value-identity for the resolved colors — see the render effect's deps.
@@ -243,6 +256,9 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
                     name:     nameFor(r),
                     fullName: barLabels.get(r.id)?.full ?? r.name,
                     _yValue: getY(r), _yUnit: yUnit,
+                    // The same figure before correction, for the Correction box.
+                    _tested: r._testedDistanceMiles != null
+                        ? `${getY({ ...r, distance_miles: r._testedDistanceMiles })} ${yUnit}` : null,
                     // What this test reaches on a new pack — a range bar only, and
                     // only where the pack is well down (whenNewRangeOfRun).
                     _whenNew: isRange ? whenNewRangeOfRun(r, r.vehicle) : null,
@@ -368,22 +384,58 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
                     const barH = bar.base - bar.y;
                     const barW = bar.width;
 
-                    // Build ordered badge list
+                    // The figure is CORRECTED; a pill naming the speed, temperature
+                    // or wind the test saw reads as the figure's own conditions.
+                    // So a corrected bar carries one Correction box instead —
+                    // what each condition moved it by — and the tested values
+                    // are in its hover. See correctionBoxText.
+                    const box = run._correction?.breakdown?.rows.length
+                        ? correctionBoxText(run._correction.breakdown, units, run._tested) : null;
+
                     const badges = [];
                     if (run._yValue != null) badges.push({ text: `${run._yValue} ${run._yUnit}`, primary: true });
-                    if (run.speed_mph     != null) badges.push({ text: fmtSpeed(run.speed_mph, units) });
                     if (speedBasisNote(run))       badges.push({ text: speedBasisNote(run) });
-                    if (run.temperature_f != null) badges.push({ text: fmtTemp(run.temperature_f, units) });
-                    if (run.avg_wind_speed_mph != null) {
-                        const dir = run.wind_direction_deg != null ? ` @ ${run.wind_direction_deg}°` : '';
-                        badges.push({ text: `wind ${fmtSpeed(run.avg_wind_speed_mph, units)}${dir}` });
+                    if (!box) {
+                        if (run.speed_mph     != null) badges.push({ text: fmtSpeed(run.speed_mph, units) });
+                        if (run.temperature_f != null) badges.push({ text: fmtTemp(run.temperature_f, units) });
+                        if (run.avg_wind_speed_mph != null) {
+                            const dir = run.wind_direction_deg != null ? ` @ ${run.wind_direction_deg}°` : '';
+                            badges.push({ text: `wind ${fmtSpeed(run.avg_wind_speed_mph, units)}${dir}` });
+                        }
                     }
-                    if (badges.length === 0) return;
+                    if (badges.length === 0 && !box) return;
 
                     const pillH  = 15, pillPad = 5, gap = 3, pad = 6;
+                    const rowH = 15, rowGap = 2, boxPadX = 6, boxPadTop = 3, boxPadBottom = 4, ruleGap = 3, colGap = 8;
                     const fontOf = primary => (primary
                         ? `600 ${fonts.badge}px ${fonts.sans}`
                         : `${fonts.micro}px ${fonts.sans}`);
+                    const widthOf = (text, primary) => {
+                        ctx2.save();
+                        ctx2.font = fontOf(primary);
+                        const w = ctx2.measureText(text).width;
+                        ctx2.restore();
+                        return w;
+                    };
+                    const boxHeight = k => boxPadTop + (k ? k * rowH + (k - 1) * rowGap + ruleGap : 0) + rowH + boxPadBottom;
+                    // The widest Correction box that fits: full, then compact,
+                    // then the net alone as a pill. Rows go from the bottom up
+                    // (wind first) when the bar is short; the net line stays,
+                    // and none at all if it is too narrow or short for that.
+                    const boxFor = (stackH) => {
+                        const room = barH - pad * 2 - stackH - gap;
+                        for (const form of [box.full, box.compact]) {
+                            const w = Math.max(
+                                widthOf(form.total, true) + colGap + widthOf(box.net, true),
+                                ...form.rows.map(r => widthOf(r.label, false) + colGap + widthOf(r.pct, false)),
+                            ) + boxPadX * 2;
+                            if (w > barW - 4) continue;
+                            let k = form.rows.length;
+                            while (k >= 0 && boxHeight(k) > room) k--;
+                            if (k >= 0) return { form, w, k, h: boxHeight(k) };
+                        }
+                        return null;
+                    };
 
                     // Stacked against the axis, at the FOOT of the bar — the
                     // top is where the test spread's dots gather (the bar's own
@@ -393,48 +445,82 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
                     // pill wider than the bar is skipped.
                     const fits = [];
                     let stackH = 0;
+                    const place = (item) => {
+                        stackH += (fits.length ? gap : 0) + item.h;
+                        fits.push(item);
+                    };
                     for (const b of badges) {
-                        ctx2.save();
-                        ctx2.font = fontOf(b.primary);
-                        const pw = ctx2.measureText(b.text).width + pillPad * 2;
-                        ctx2.restore();
+                        const pw = widthOf(b.text, b.primary) + pillPad * 2;
                         if (pw > barW - 4) continue;
-                        const nextH = stackH + (fits.length ? gap : 0) + pillH;
-                        if (nextH > barH - pad * 2) break;
-                        fits.push({ ...b, pw });
-                        stackH = nextH;
+                        if (stackH + (fits.length ? gap : 0) + pillH > barH - pad * 2) break;
+                        place({ ...b, pw, h: pillH });
+                    }
+                    if (box && fits.length) {
+                        const placed = boxFor(stackH);
+                        if (placed) place({ box: placed, h: placed.h });
+                        else {
+                            const pw = widthOf(box.net, false) + pillPad * 2;
+                            if (pw <= barW - 4 && stackH + gap + pillH <= barH - pad * 2) place({ text: box.net, pw, h: pillH });
+                        }
                     }
                     let drawY = bar.base - pad - stackH;
 
-                    fits.forEach(({ text, primary, pw }) => {
-                        ctx2.save();
-                        ctx2.font = fontOf(primary);
-
-                        const px = bar.x - pw / 2;
-                        const rr = 3;
-
-                        // Semi-transparent dark pill — bar color shows through
-                        ctx2.fillStyle = 'rgba(0,0,0,0.28)';
+                    const roundRect = (x, y, w, h, r) => {
                         ctx2.beginPath();
-                        ctx2.moveTo(px + rr, drawY);
-                        ctx2.lineTo(px + pw - rr, drawY);
-                        ctx2.quadraticCurveTo(px + pw, drawY,        px + pw, drawY + rr);
-                        ctx2.lineTo(px + pw, drawY + pillH - rr);
-                        ctx2.quadraticCurveTo(px + pw, drawY + pillH, px + pw - rr, drawY + pillH);
-                        ctx2.lineTo(px + rr, drawY + pillH);
-                        ctx2.quadraticCurveTo(px,       drawY + pillH, px,       drawY + pillH - rr);
-                        ctx2.lineTo(px, drawY + rr);
-                        ctx2.quadraticCurveTo(px, drawY, px + rr, drawY);
+                        ctx2.moveTo(x + r, y);
+                        ctx2.lineTo(x + w - r, y);
+                        ctx2.quadraticCurveTo(x + w, y,     x + w, y + r);
+                        ctx2.lineTo(x + w, y + h - r);
+                        ctx2.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                        ctx2.lineTo(x + r, y + h);
+                        ctx2.quadraticCurveTo(x,     y + h, x,     y + h - r);
+                        ctx2.lineTo(x, y + r);
+                        ctx2.quadraticCurveTo(x, y, x + r, y);
                         ctx2.closePath();
-                        ctx2.fill();
+                    };
+                    // Semi-transparent dark — bar color shows through
+                    const WASH = 'rgba(0,0,0,0.28)', LABEL = '#fff';
 
-                        ctx2.fillStyle    = '#fff';
-                        ctx2.textAlign    = 'center';
-                        ctx2.textBaseline = 'middle';
-                        ctx2.fillText(text, bar.x, drawY + pillH / 2);
+                    fits.forEach(({ text, primary, pw, box: placed, h }) => {
+                        ctx2.save();
+                        if (placed) {
+                            const { form, w, k } = placed;
+                            const x = bar.x - w / 2, left = x + boxPadX, right = x + w - boxPadX;
+                            ctx2.fillStyle = WASH;
+                            roundRect(x, drawY, w, h, 4);
+                            ctx2.fill();
+                            ctx2.fillStyle    = LABEL;
+                            ctx2.textBaseline = 'middle';
+                            let y = drawY + boxPadTop;
+                            // The figure, each condition's part, then the sum on a rule.
+                            ctx2.font = fontOf(false);
+                            form.rows.slice(0, k).forEach(r => {
+                                ctx2.textAlign = 'left';  ctx2.fillText(r.label, left, y + rowH / 2);
+                                ctx2.textAlign = 'right'; ctx2.fillText(r.pct, right, y + rowH / 2);
+                                y += rowH + rowGap;
+                            });
+                            if (k) {
+                                y += ruleGap / 2 - rowGap;
+                                ctx2.globalAlpha = 0.45;
+                                ctx2.fillRect(left, y, right - left, 1);
+                                ctx2.globalAlpha = 1;
+                                y += ruleGap / 2 + 1;
+                            }
+                            ctx2.font = fontOf(true);
+                            ctx2.textAlign = 'left';  ctx2.fillText(form.total, left, y + rowH / 2);
+                            ctx2.textAlign = 'right'; ctx2.fillText(box.net, right, y + rowH / 2);
+                        } else {
+                            ctx2.font = fontOf(primary);
+                            ctx2.fillStyle = WASH;
+                            roundRect(bar.x - pw / 2, drawY, pw, pillH, 3);
+                            ctx2.fill();
+                            ctx2.fillStyle    = LABEL;
+                            ctx2.textAlign    = 'center';
+                            ctx2.textBaseline = 'middle';
+                            ctx2.fillText(text, bar.x, drawY + pillH / 2);
+                        }
                         ctx2.restore();
-
-                        drawY += pillH + gap;
+                        drawY += h + gap;
                     });
                 });
 
@@ -594,14 +680,16 @@ export default function RangeChartView({ selectedVehicles, selectedRuns, toggleR
                                         // not be. A corrected number that cannot say
                                         // which axes moved it leaves the reader to
                                         // infer it from the size of the change.
-                                        run._correction?.note ?? null,
+                                        ...(run._correction?.breakdown
+                                            ? correctionTooltipLines(run._correction, run._tested, units)
+                                            : [run._correction?.note ?? null]),
                                         run._whenNew
                                             ? `When new: ${convDistance(run._whenNew.whenNewMi, units).toFixed(0)} ${run._yUnit} · ${Math.round(run._whenNew.retention * 100)}% capacity retention`
                                             : null,
                                         run._spread
                                             ? spreadSummary(run._spread, run._yUnit, run._spreadBasis)
                                             : null,
-                                    ].filter(Boolean), units);
+                                    ].filter(Boolean), units, { omit: (run._correction?.breakdown?.rows ?? []).map(r => r.axis) });
                                 }
                                 // Line charts: run objects are stored parallel to points
                                 const run = ctx.dataset?.runMetas?.[ctx.dataIndex];

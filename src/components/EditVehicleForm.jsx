@@ -2,6 +2,7 @@
 // Lifted to module level so React never unmounts it mid-keystroke due to a new
 // function reference being created inside a parent render.
 import { ownValues } from '../utils/vehicleInheritance';
+import SizePhotoSection from './sizephotos/SizePhotoSection';
 import { useState, useRef, useCallback } from 'react';
 import ReactCrop from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
@@ -202,10 +203,31 @@ export default function EditVehicleForm({
         }
     };
 
+    // An open size photo edit is saved before the vehicle (and the form stays
+    // open if it can't be), and Cancel asks before dropping one.
+    const [photoSaves] = useState(() => new Map());
+    const submit = async (e) => {
+        e.preventDefault();
+        try {
+            await Promise.all([...photoSaves.values()].map(save => save()));
+        } catch {
+            return;
+        }
+        onSubmit(e);
+    };
+    const cancel = () => {
+        if (photoSaves.size > 0 && !window.confirm('Discard the unsaved size photo work?')) return;
+        onCancel();
+    };
+
     return (
         <>
-            <form onSubmit={onSubmit} className="card">
+            <form onSubmit={submit} className="card">
                 <h3 className="section-title mb-4">{editingId ? 'Edit Vehicle' : 'Add New Vehicle'}</h3>
+                {/* Editing: the fields on the left, the Size photos (the part that
+                    wants room) on the right. Adding: just the fields. */}
+                <div className={editingId ? 'vehicle-form-split' : undefined}>
+                <div className="min-w-0">
                 <div className="form-grid gap-4">
                     <input
                         placeholder="Display Name (e.g., Model 3 LR 2024)"
@@ -526,11 +548,22 @@ export default function EditVehicleForm({
                     </div>
                 )}
 
+                </div>
+
+                {/* Size photos are a file and a row of their own
+                    (vehicle_size_photos); an open one is saved by Save below. */}
+                {editingId && editingVehicle && (
+                    <div className="vehicle-form-photos">
+                        <SizePhotoSection vehicle={editingVehicle} pending={photoSaves} />
+                    </div>
+                )}
+                </div>
+
                 {/* EPA test vehicles are assigned in Tests & Data, not here — keeps
                     this modal compact regardless of how many are linked. */}
 
                 <div className="form-actions mt-4">
-                    <button type="button" onClick={onCancel} className="btn btn-secondary text-sm">
+                    <button type="button" onClick={cancel} className="btn btn-secondary text-sm">
                         Cancel
                     </button>
                     <button type="submit" className="btn btn-commit text-sm">

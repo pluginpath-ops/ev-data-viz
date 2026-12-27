@@ -9,7 +9,7 @@ import {
 } from '../vehicleTable';
 import { CHARGE_SUMMARY_VERSION } from '../chargeWindows';
 import { VEHICLE_TABLE_PRESETS } from '../vehicleTablePresets';
-import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS } from '../../constants/epa';
+import { ASSUMED_CHARGER_EFF, DC_FAST_LOSS, CHARGE_10_80_PER_20_80 } from '../../constants/epa';
 
 const vehicle = (over = {}) => ({
     id: over.id ?? 1, name: 'R1S', make: 'Rivian', model: 'R1S', trim: 'Quad', year: 2025,
@@ -53,14 +53,30 @@ describe('rows', () => {
         expect(row.values['interior.seating']).toBe(5);
     });
 
+    it('builds only the rows asked for (#500), the same rows the whole fleet gives', () => {
+        const parent = vehicle({ id: 1, specs: { dimensions: { length_in: 200 } } });
+        const child = vehicle({ id: 2, name: 'R1S Dual', spec_source_vehicle_id: 1 });
+        const other = vehicle({ id: 3, name: 'Other' });
+        const fleet = [parent, child, other];
+        const whole = buildVehicleRows(fleet);
+        // Another array of the same vehicles, in another order: matched by id.
+        const some = buildVehicleRows(fleet, { only: [{ ...other }, { ...child }] });
+        expect(some.map(r => r.id)).toEqual([3, 2]);
+        expect(some[1]).toEqual(whole[1]);
+        expect(some[0].index).toBe(2);
+        // The fleet is still the lookup: the child reads its source's length.
+        expect(some[1].values['dimensions.length_in']).toBe(200);
+        expect(buildVehicleRows(fleet, { only: [vehicle({ id: 99 })] })).toEqual([]);
+    });
+
     it('carries the resolved figures with their basis', () => {
         const [row] = buildVehicleRows([vehicle({
             socWindowKwh: 140, socWindowBasis: 'usable', epaRangeMi: 300, epaRangeBasis: 'expected',
             epaRange: { expectedSource: 'Manufacturer', cityMi: null, hwyMi: null },
         })]);
         expect(row.values['figures.socWindowKwh']).toBe(140);
-        expect(row.notes['figures.socWindowKwh']).toBe('Usable');
-        expect(row.notes['figures.epaRangeMi']).toBe('Expected EPA (Manufacturer)');
+        expect(row.notes['figures.socWindowKwh']).toBe('Est.');
+        expect(row.notes['figures.epaRangeMi']).toBe('Est. (Manufacturer)');
     });
 
     it('takes the best tested figure and names its source; empty until results load', () => {
@@ -385,6 +401,22 @@ describe('tested range columns (#335)', () => {
         expect(noHwy.notes['calc.pctOfEpaHwy']).toBeNull();
     });
 
+    it('reads Highway range from the test, else EPA hwy, and marks the fallback stated', () => {
+        const tested = buildVehicleRows([vehicle({ socWindowKwh: 95, runs: [test()], epaRange: { hwyMi: 280 } })], { correctionTarget: AT_TEST })[0];
+        expect(tested.values['calc.highwayRange']).toBeCloseTo(294.7, 1);
+        expect(tested.notes['calc.highwayRange']).toBe(tested.notes['tested.range_mi']);
+        expect(tested.tests['calc.highwayRange']).toBe(tested.tests['tested.range_mi']);
+        expect(tested.stated['calc.highwayRange']).toBeUndefined();
+        const epa = buildVehicleRows([vehicle({ epaRange: { hwyMi: 280 } })])[0];
+        expect(epa.values['calc.highwayRange']).toBe(280);
+        expect(epa.notes['calc.highwayRange']).toBe('EPA hwy');
+        expect(epa.tests['calc.highwayRange']).toBeNull();
+        expect(epa.stated['calc.highwayRange']).toBe(true);
+        const neither = buildVehicleRows([vehicle()])[0];
+        expect(neither.values['calc.highwayRange']).toBeNull();
+        expect(neither.notes['calc.highwayRange']).toBeNull();
+    });
+
     it('corrects the composite to the site-wide correction target', () => {
         // Altitude moves only a test that recorded one; an unrecorded one is not invented.
         const v = vehicle({ socWindowKwh: 95, runs: [test({ temperature_f: 70, altitude_ft: 0 })] });
@@ -449,7 +481,7 @@ describe('tested range columns (#335)', () => {
         const r = aged();
         expect(r.values['tested.when_new_range_mi']).toBeCloseTo(311.1, 1);   // 3.11 mi/kWh × 100 kWh
         expect(r.values['tested.capacity_retention']).toBeCloseTo(90, 5);
-        expect(r.notes['tested.capacity_retention']).toBe('90.0 of 100 kWh (EPA tested)');
+        expect(r.notes['tested.capacity_retention']).toBe('90.0 of 100 kWh (EPA)');
         expect(r.tests['tested.capacity_retention']).toMatchObject({ runId: 7 });
         const estimated = aged({ energy_kwh: null });
         expect(estimated.values['tested.when_new_range_mi']).toBeNull();
@@ -491,6 +523,18 @@ describe('EPA efficiency and electricity cost (#335)', () => {
         expect(r.notes['figures.epaEfficiency']).toBe('101 MPGe');
     });
 
+    it('shows the charger efficiency as a percent with its basis, blank where none was measured', () => {
+        const measured = vehicle({ socWindowKwh: 100, epaRangeMi: 300, chargerEfficiency: { value: 0.9, basis: 'epa' } });
+        const [r] = buildVehicleRows([measured]);
+        expect(r.values['figures.chargerEfficiency']).toBeCloseTo(90);
+        expect(r.notes['figures.chargerEfficiency']).toBe('EPA');
+        const gn = vehicle({ socWindowKwh: 100, epaRangeMi: 300, chargerEfficiency: { value: 0.8745, basis: 'green-ncap' } });
+        expect(buildVehicleRows([gn])[0].notes['figures.chargerEfficiency']).toBe('Green NCAP');
+        const [blank] = buildVehicleRows([unlabeled]);
+        expect(blank.values['figures.chargerEfficiency']).toBeNull();
+        expect(blank.notes['figures.chargerEfficiency']).toBe(`${Math.round(ASSUMED_CHARGER_EFF * 1000) / 10}% assumed`);
+    });
+
     it('prices 100 miles at each assumed price, on EPA efficiency where there is one', () => {
         const [r] = buildVehicleRows([labeled]);
         expect(r.values['calc.costPer100Home']).toBeCloseTo(0.17 * 100 / 3);
@@ -501,31 +545,31 @@ describe('EPA efficiency and electricity cost (#335)', () => {
 
     describe('a DC fast session pays the car\'s own loss, not the AC charging loss (#506)', () => {
         const withCharger = (chargerEfficiency) => vehicle({
-            socWindowKwh: 100, epaRangeMi: 300, epaRange: { combinedMpge: 101.115, chargerEfficiency },
+            socWindowKwh: 100, epaRangeMi: 300, epaRange: { combinedMpge: 101.115 }, chargerEfficiency: { value: chargerEfficiency, basis: 'epa' },
         });
 
         it('takes the assumed AC loss out of the label, then adds the DC session loss, and says the DC loss is an assumed average', () => {
             const [r] = buildVehicleRows([labeled]);
             const battery = 3 / ASSUMED_CHARGER_EFF;
-            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.48 * 100 / (battery * (1 - DC_FAST_LOSS)));
+            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.42 * 100 / (battery * (1 - DC_FAST_LOSS)));
             expect(r.notes['calc.costPer100Fast']).toBe('est.');
         });
 
         it('takes out the cert\'s own measured charging efficiency where it has one', () => {
             const [r] = buildVehicleRows([withCharger(0.9)]);
-            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.48 * 100 / (3 / 0.9 * (1 - DC_FAST_LOSS)));
+            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.42 * 100 / (3 / 0.9 * (1 - DC_FAST_LOSS)));
             expect(r.notes['calc.costPer100Fast']).toBe('est.');
         });
 
         it('costs less than the wall basis it replaced, and the home figure keeps the wall basis', () => {
             const [r] = buildVehicleRows([labeled]);
-            expect(r.values['calc.costPer100Fast']).toBeLessThan(0.48 * 100 / 3);
+            expect(r.values['calc.costPer100Fast']).toBeLessThan(0.42 * 100 / 3);
             expect(r.values['calc.costPer100Home']).toBeCloseTo(0.17 * 100 / 3);
         });
 
         it('prices an unlabeled vehicle on range ÷ battery, grossed up by the DC loss alone', () => {
             const [r] = buildVehicleRows([unlabeled]);
-            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.48 * 100 / (3 * (1 - DC_FAST_LOSS)));
+            expect(r.values['calc.costPer100Fast']).toBeCloseTo(0.42 * 100 / (3 * (1 - DC_FAST_LOSS)));
             expect(r.notes['calc.costPer100Fast']).toBe('est.');
         });
 
@@ -631,6 +675,23 @@ describe('the charge window (#335)', () => {
         expect(spec.values['calc.rangePerChargeMin']).toBeNull();
     });
 
+    it('reads a maker\'s 20→80% as 10→80% by the fleet ratio, at 10→80% only', () => {
+        const only20 = (min) => vehicle({ socWindowKwh: 100, epaRangeMi: 300, runs: [],
+            specs: { charging: { charge_time_20_to_80_pct_min: min, max_dc_kw: 250 } } });
+        const r = row(only20(30));
+        expect(r.values[W]).toBeCloseTo(30 * CHARGE_10_80_PER_20_80);
+        expect(r.notes[W]).toBe('spec, from 20→80%');
+        expect(r.stated[W]).toBe(true);
+        expect(r.values['calc.rangePerChargeMin']).toBeCloseTo(210 / (30 * CHARGE_10_80_PER_20_80));
+        // A stated 10→80% wins; any other window has none.
+        const both = vehicle({ runs: [], specs: { charging: { charge_time_10_to_80_pct_min: 33, charge_time_20_to_80_pct_min: 30 } } });
+        expect(row(both).values[W]).toBe(33);
+        expect(row(only20(30), { windowFrom: 20, windowTo: 80 }).values[W]).toBeNull();
+        // A tested time is not stated.
+        expect(row(car([session(21)])).stated[W]).toBeUndefined();
+        expect(row(car([])).stated[W]).toBe(true);
+    });
+
     it('sets aside a charger-limited test, and says so when that leaves nothing', () => {
         const limited = session(40, { charge_summary: { ...session(40).charge_summary, peakKw: 100 } });
         expect(row(car([limited]), { windowFrom: 20, windowTo: 80 }).notes[W]).toBe('tests charger-limited');
@@ -665,7 +726,7 @@ describe('the charge window (#335)', () => {
         // Held to the sliders: the ends cannot cross, a price stays a price.
         expect(decodeVehicleTableParams('vt_win=70-30').assumptions).toMatchObject({ windowFrom: 40, windowTo: 50 });
         expect(decodeVehicleTableParams('vt_win=junk&vt_home=-3').assumptions)
-            .toMatchObject({ windowFrom: 10, windowTo: 80, homePrice: 0.05 });
+            .toMatchObject({ windowFrom: 10, windowTo: 80, homePrice: 0 });
     });
 });
 

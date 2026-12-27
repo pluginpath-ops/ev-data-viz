@@ -3,9 +3,11 @@
  * the week is simulated with. Single source of truth for all three; the plan is
  * docs/cost-to-drive-plan.md.
  *
- * Leaf module: imports nothing from the app, so the key codec (which the short
- * link reaches before the constants are seeded) can read it.
+ * Leaf module: imports nothing from the app but the rate plans leaf, so the
+ * key codec (which the short link reaches before the constants are seeded) can
+ * read it.
  */
+import { RATE_PLANS } from './ratePlans';
 
 /**
  * The home charger levels a reader picks from. 40 A and 64 A were dropped on
@@ -30,7 +32,7 @@ export const HOME_LEVELS = [
 export const NO_HOME_LEVEL = HOME_LEVELS.findIndex(l => l.none);
 
 /**
- * The order the levels are shown in, picker and Home Charger alike: no home
+ * The order the levels are shown in, picker and Charging Speeds alike: no home
  * charging first, then the chargers smallest to largest (owner, 2026-11-10).
  * HOME_LEVELS keeps its own order: the key stores a level by its place there.
  */
@@ -40,25 +42,11 @@ export const HOME_LEVEL_ORDER = [NO_HOME_LEVEL, ...HOME_LEVELS.map((_, i) => i).
 export const levelKw = (level) => (level.volts * level.amps) / 1000;
 
 /**
- * What reaches the pack from a 120 V wall outlet, for a car at the site-wide
- * 240 V figure (ASSUMED_CHARGER_EFF). Lower: the car's own electronics draw a
- * fixed few hundred watts whatever the rate, and at 1.4 kW that is a large
- * share. A round figure, not a measurement; the page says it is assumed.
- *
- * A car with its own EPA 240 V figure gets this scaled by it — its figure ×
- * this ÷ the site-wide one (owner, 2026-11-08): the same charger and battery
- * do the work on either outlet, so a car that does well on one does well on
- * the other. Ratio or a fixed gap differ by under half a point across the
- * real range.
- */
-export const WALL_OUTLET_CHARGER_EFF = 0.80;
-
-/**
  * Below this, parked outside, a car warms its battery before it charges and
- * before it drives — energy not priced here. Above it, or in a garage, the
- * battery warms itself as it charges and the cost is small. The owner's own
- * experience (2026-11-08), not a measurement; it only decides when the page
- * warns.
+ * before it drives. Each home charge buys BATTERY_WARMING_KWH (constants/epa.js,
+ * a guess) per kWh of pack per °F below it; at or above it, or in a garage,
+ * the battery warms itself as it charges and the cost is small. The owner's
+ * own experience (2026-11-08), not a measurement.
  */
 export const PACK_WARMING_BELOW_F = 40;
 
@@ -75,12 +63,24 @@ export const DETOUR_MPH = 40;
 
 /**
  * The fast-stop rule (docs/cost-to-drive-plan.md). A stop adds at least
- * MIN_STOP_ADD %, so a stop is never a 30→37% top-up; it may go past the
+ * MIN_STOP_ADD % or MIN_STOP_MINUTES of charging, whichever comes first
+ * (owner, 2026-11-18: a slow-charging car need not sit 25 minutes for 10%),
+ * so a stop is never a 30→33% top-up; it may go past the
  * reader's cap up to STRETCH_CAP_TO % when that saves a second stop; and a day
  * that starts below "stop to charge by" waits until the floor plus the detour's
  * energy plus LATE_STOP_MARGIN % rather than stopping at mile 0.
  */
 export const MIN_STOP_ADD = 10;
+export const MIN_STOP_MINUTES = 10;
+
+/**
+ * A week that comes back short of Monday morning by less than this, %, once
+ * spare plug-in time has made up what it can, carries the shortfall: one fast
+ * stop a month makes it up, off the week's chart, counted as 12/52 of a stop
+ * in each week's fast cost and time (owner, 2026-11-18). From this on, the
+ * week closes with a stop on the chart.
+ */
+export const MONTHLY_STOP_BELOW = 10;
 export const STRETCH_CAP_TO = 80;
 export const LATE_STOP_MARGIN = 2;
 
@@ -98,17 +98,17 @@ export const DAY_SPANS = {
 
 
 /**
- * Home Charger's "enough from here": the first level whose fast-charging time a
+ * Charging Speeds' "enough from here": the first level whose fast-charging time a
  * week is within this many minutes of the best any level manages. Past it, a
  * bigger charger buys nothing the reader would notice.
  */
 export const ENOUGH_MARGIN_MIN = 5;
 
-/** The weeks simulated before the one reported, so Monday starts from a settled state. */
+/** The gas car's weeks simulated before the one reported, so Monday starts from a settled tank. (The EV week closes instead: simulateWeek.) */
 export const SETTLE_WEEKS = 2;
 
 /** The DC rate assumed for a car with no charging test, no 10→80% time and no max DC spec, kW. */
-export const FALLBACK_DC_KW = 50;
+export const FALLBACK_DC_KW = 140;
 
 /**
  * The temperature EPA's two-cycle tests are driven at, °F — the lab's, so a
@@ -145,6 +145,13 @@ export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const DAY_TYPES = ['D', 'L', 'O'];
 
 /**
+ * What the gas car is called while none is picked and the reader has not named
+ * their own (owner, 2026-11-12, #555) — on every chart in Cost & Time and Road
+ * Trip. Was "Custom", which is the picker's own key and says nothing on a chart.
+ */
+export const GAS_CAR_FALLBACK_NAME = 'Your gas car';
+
+/**
  * Your gas car's one-click cars: EPA city and highway mpg (2025 models) and the
  * tank, rounded to the gallon the field takes. A starting point, not a
  * comparison of these cars; each says which version it is. Picking one names
@@ -167,7 +174,7 @@ export const GAS_CAR_PRESETS = [
  *
  * kinds: 'num' (min, max, step), 'bool', 'enum' (values), 'week' (7 day
  * types), 'mask' (7 days, Monday the low bit), 'text' (up to `max`
- * characters).
+ * characters), 'hours' (24 tier letters, H / M / L, from midnight).
  *
  * `step` is what a value is stored to; `spin`, where given, is what the
  * field's spinner moves by. The two miles fields take any whole mile but spin
@@ -181,7 +188,9 @@ export const COST_TO_DRIVE_FIELDS = [
     { key: 'plugUntil',      kind: 'num',  min: 0,    max: 23,   step: 1,    def: 7 },
     { key: 'chargeTo',       kind: 'num',  min: 50,   max: 100,  step: 5,    def: 80 },
     { key: 'fullBeforeLong', kind: 'bool', def: true },
-    { key: 'homePrice',      kind: 'num',  min: 0.05, max: 0.60, step: 0.01, def: 0.17 },
+    // Free overnight charging exists, so 0 (owner request, 2026-11-12); the ceiling
+    // covers the dearest on-peak rates. Both widened in key version 4.
+    { key: 'homePrice',      kind: 'num',  min: 0,    max: 1.00, step: 0.01, def: 0.17 },
     // The week's defaults are the Commuter week (owner, 2026-11-10): an
     // untouched page is the commonest reader, not the hardest case.
     { key: 'week',           kind: 'week', def: 'DDDDDLO' },
@@ -192,12 +201,14 @@ export const COST_TO_DRIVE_FIELDS = [
     { key: 'longMi',         kind: 'num',  min: 5,    max: 400,  step: 1,    def: 80, spin: 5 },
     { key: 'longMph',        kind: 'num',  min: 45,   max: 85,   step: 5,    def: 70 },
     { key: 'longCity',       kind: 'num',  min: 0,    max: 100,  step: 5,    def: 20 },
-    { key: 'detourMin',      kind: 'num',  min: 5,    max: 30,   step: 1,    def: 10 },
-    { key: 'stopBy',         kind: 'num',  min: 10,   max: 50,   step: 5,    def: 30 },
+    { key: 'detourMin',      kind: 'num',  min: 0,    max: 30,   step: 1,    def: 10 },
+    { key: 'stopBy',         kind: 'num',  min: 10,   max: 50,   step: 5,    def: 25 },
     { key: 'capTo',          kind: 'num',  min: 50,   max: 90,   step: 5,    def: 70 },
     { key: 'keepAbove',      kind: 'num',  min: 5,    max: 30,   step: 1,    def: 10 },
     { key: 'startMin',       kind: 'num',  min: 0,    max: 15,   step: 1,    def: 5 },
-    { key: 'fastPrice',      kind: 'num',  min: 0.15, max: 1.00, step: 0.01, def: 0.48 },
+    // $0.42 from key version 4 (owner, 2026-11-12). Free fast charging is real
+    // (a carmaker's or network's offer), and some chargers pass a dollar.
+    { key: 'fastPrice',      kind: 'num',  min: 0,    max: 1.50, step: 0.01, def: 0.42 },
     { key: 'season',         kind: 'enum', values: ['winter', 'summer'], def: 'winter' },
     { key: 'summerF',        kind: 'num',  min: 40,   max: 110,  step: 5,    def: 75 },
     { key: 'winterF',        kind: 'num',  min: -20,  max: 50,   step: 5,    def: 15 },
@@ -212,6 +223,8 @@ export const COST_TO_DRIVE_FIELDS = [
     { key: 'gasFillAt',      kind: 'num',  min: 5,    max: 50,   step: 5,    def: 15 },
     // 5 min (owner, 2026-11-08): about a minute to get out and start the pump,
     // 2–3 to fill, half a minute to two to pay. Was 8 with a detour in it.
+    // Road Trip's gas car stops this long too, not the EVs' stop overhead
+    // (owner, 2026-11-12, #555); the fill-up level and the tank set where.
     { key: 'gasFillMin',     kind: 'num',  min: 2,    max: 30,   step: 1,    def: 5 },
     { key: 'efficiencyFrom', kind: 'enum', values: ['tested', 'epa'], def: 'tested' },
     // RETIRED 2026-11-10: the hour of a planned fast charge, now fixed at
@@ -219,10 +232,33 @@ export const COST_TO_DRIVE_FIELDS = [
     // it; it stays only because the key's fields are append-only.
     { key: 'plannedHour',    kind: 'num',  min: 0,    max: 23,   step: 1,    def: 17 },
     // The gas car's name (owner, 2026-11-10): a picked car's, or the reader's
-    // own for a custom one — "Custom" while blank. Editing its mpg or tank
-    // makes it custom.
+    // own for a custom one — GAS_CAR_FALLBACK_NAME while blank. Editing its mpg
+    // or tank makes it custom.
     { key: 'gasCar',         kind: 'enum', values: ['custom', ...GAS_CAR_PRESETS.map(p => p.key)], def: 'custom' },
     { key: 'gasName',        kind: 'text', max: 24, def: '' },
+    // Key version 5 (owner, 2026-11-17): the home rate plan. 'flat' is One
+    // price (`homePrice`); a plan from RATE_PLANS prices each hour from its
+    // own table; 'custom' from the fields below, which picking a plan fills in
+    // (the shown season's prices) — editing one makes the plan custom, as the
+    // gas car does. Days off charge in their own plug-in window.
+    { key: 'rate',           kind: 'enum', values: ['flat', 'custom', ...RATE_PLANS.map(p => p.key)], def: 'flat' },
+    { key: 'rateHours',      kind: 'hours', def: 'LLLLLLMMMMMMMMMMHHHHHMMM' },
+    { key: 'rateHigh',       kind: 'num',  min: 0,    max: 1.00, step: 0.01, def: 0.45 },
+    { key: 'rateMid',        kind: 'num',  min: 0,    max: 1.00, step: 0.01, def: 0.25 },
+    { key: 'rateLow',        kind: 'num',  min: 0,    max: 1.00, step: 0.01, def: 0.12 },
+    { key: 'rateWeekendOff', kind: 'bool', def: true },
+    { key: 'offFrom',        kind: 'num',  min: 0,    max: 23,   step: 1,    def: 22 },
+    { key: 'offUntil',       kind: 'num',  min: 0,    max: 23,   step: 1,    def: 7 },
+    // Off when the reader picks None for the gas comparison vehicle (owner,
+    // 2026-11-17): no gas car anywhere — no savings, no gas bars, no gas line on
+    // Road Trip. Picking or naming a car turns it back on. Its figures stay.
+    { key: 'gasCompare',     kind: 'bool', def: true },
+    // Key version 6 (owner, 2026-11-18, #590): phantom drain, the battery a
+    // parked car loses. 'car' takes each car's own figure (its Phantom Drain
+    // spec), else the site's PHANTOM_DRAIN_PCT_DAY (1% a day); 'mine' one
+    // figure, `phantomDrain`, for every car. Cars run 0–3% a day; 5 leaves room.
+    { key: 'phantomFrom',    kind: 'enum', values: ['car', 'mine'], def: 'car' },
+    { key: 'phantomDrain',   kind: 'num',  min: 0,    max: 5,    step: 0.1,  def: 1 },
 ];
 
 /** The settings an untouched page shows. */

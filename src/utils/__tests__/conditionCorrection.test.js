@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { correctionFactor, applyCorrection, correctionNote, runConditions } from '../conditionCorrection';
+import { correctionFactor, applyCorrection, correctionNote, runConditions, correctionBreakdown } from '../conditionCorrection';
+import { correctionBoxText, correctionTooltipLines } from '../correctionSettings';
 import { airDensityRatio, temperatureDensityRatio } from '../epaDerivations';
+import { createTrace } from '../calcTrace';
 
 const STD = { speedMph: 70, altitudeFt: 0, temperatureF: 70 };
 const f = (cond, mode = 'aero') => correctionFactor(cond, { mode }).factor;
@@ -183,8 +185,9 @@ describe('the heating and cooling a test is assumed to have run (#449)', () => {
         // 20°F, 350 Wh/mi: +16.7%, against +7.3% for density alone.
         expect(f({ ...STD, temperatureF: 20, whPerMile: 350 })).toBeCloseTo(1.1667, 3);
         // 95°F, 300 Wh/mi: density alone says the warm air flattered the test
-        // (−3.1%); the A/C it is assumed to have run says it was harder (+5.7%).
-        expect(f({ ...STD, temperatureF: 95, whPerMile: 300 })).toBeCloseTo(1.0572, 3);
+        // (−3.1%); the 1,000 W of A/C it is assumed to have run says it was
+        // harder (+1.8%).
+        expect(f({ ...STD, temperatureF: 95, whPerMile: 300 })).toBeCloseTo(1.0176, 3);
     });
 
     it('prices a reader’s cold target against a mild test, and a heavier override harder', () => {
@@ -269,5 +272,195 @@ describe('what a run says about its consumption', () => {
         expect(runConditions({ energy_kwh: 70 }).whPerMile).toBeNull();
         expect(runConditions({ energy_kwh: 0, distance_miles: 200 }).whPerMile).toBeNull();
         expect(runConditions(null).whPerMile).toBeNull();
+    });
+});
+
+describe('correctionBreakdown', () => {
+    const cond = { speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8, windDirDeg: 90 };
+
+    it('has the net factor and a row per corrected condition, in a fixed order', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.factor).toBeCloseTo(correctionFactor(cond, { mode: 'aero_wind' }).factor, 9);
+        expect(b.rows.map(r => r.axis)).toEqual(['speed', 'altitude', 'temperature', 'wind']);
+    });
+
+    it('prices a condition already at target at nothing', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.rows.find(r => r.axis === 'speed').pct).toBeCloseTo(0, 9);
+        expect(b.rows.find(r => r.axis === 'altitude').pct).toBeCloseTo(0, 9);
+    });
+
+    it('moves a cold test up and a crosswind test up', () => {
+        const b = correctionBreakdown(cond, { mode: 'aero_wind' });
+        expect(b.rows.find(r => r.axis === 'temperature').pct).toBeGreaterThan(0);
+        expect(b.rows.find(r => r.axis === 'wind').pct).toBeGreaterThan(0);
+    });
+
+    it('leaves wind out of a mode that does not correct it', () => {
+        expect(correctionBreakdown(cond, { mode: 'aero' }).rows.map(r => r.axis)).not.toContain('wind');
+    });
+
+    it('marks a blank axis assumed and starts it from the assumption', () => {
+        const row = correctionBreakdown({ ...cond, temperatureF: null }, { mode: 'aero' }).rows.find(r => r.axis === 'temperature');
+        expect(row.assumed).toBe(true);
+    });
+
+    it('gives no rows for mode none, and none for a mixed cycle\'s speed', () => {
+        expect(correctionBreakdown(cond, { mode: 'none' }).rows).toEqual([]);
+        expect(correctionBreakdown({ ...cond, speedBasis: 'mixed' }, { mode: 'aero' }).rows.map(r => r.axis)).not.toContain('speed');
+    });
+});
+
+describe('correctionBoxText', () => {
+    const b = correctionBreakdown({ speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8 }, { mode: 'aero_wind' });
+
+    it('writes from→to per condition, the tested figure first', () => {
+        const t = correctionBoxText(b, 'imperial', '342 mi');
+        expect(t.full.rows[0]).toEqual({ label: 'Tested', pct: '342 mi' });
+        expect(t.full.rows.map(r => r.label)).toEqual(['Tested', '70→70 mph', '0→0 ft', '51→70°F', 'wind 8→0']);
+        expect(t.compact.rows.map(r => r.label)).toEqual(['Tested', 'speed', 'alt.', 'temp', 'wind']);
+    });
+
+    it('never writes -0: a test just below sea level reads 0→0 ft', () => {
+        const below = correctionBreakdown({ speedMph: 70, altitudeFt: -0.4, temperatureF: 70 }, { mode: 'aero' });
+        expect(correctionBoxText(below, 'imperial').full.rows.map(r => r.label)).toContain('0→0 ft');
+        const cold = correctionBreakdown({ speedMph: 70, altitudeFt: 0, temperatureF: 31.9 }, { mode: 'aero' });
+        expect(correctionBoxText(cold, 'metric').full.rows.map(r => r.label)).toContain('0→21°C');
+    });
+
+    it('shows nothing as 0% and a net with a sign', () => {
+        const t = correctionBoxText(b, 'imperial');
+        expect(t.full.rows[0].pct).toBe('0%');
+        expect(t.net.startsWith('+')).toBe(true);
+    });
+
+    it('speaks metric', () => {
+        expect(correctionBoxText(b, 'metric').full.rows.map(r => r.label)).toContain('11→21°C');
+    });
+});
+
+describe('correctionTooltipLines', () => {
+    const conditions = { speedMph: 70, altitudeFt: 0, temperatureF: null, windMph: 8 };
+    const result = correctionFactor(conditions, { mode: 'aero_wind' });
+    const lines = correctionTooltipLines({ ...result, breakdown: correctionBreakdown(conditions, { mode: 'aero_wind' }) }, '342 mi');
+
+    it('leads with the tested figure, then each condition, then the net', () => {
+        expect(lines[0]).toBe('Tested: 342 mi');
+        expect(lines).toContain('  70→70 mph: 0%');
+        expect(lines[lines.findIndex(l => l.startsWith('Correction:')) - 1]).toMatch(/^ {2}wind /);
+    });
+
+    it('puts the wind direction on the wind row', () => {
+        const c = { speedMph: 70, altitudeFt: 0, temperatureF: 51, windMph: 8, windDirDeg: 90 };
+        const r = correctionFactor(c, { mode: 'aero_wind' });
+        const l = correctionTooltipLines({ ...r, breakdown: correctionBreakdown(c, { mode: 'aero_wind' }) }, null);
+        expect(l.some(x => x.startsWith('  wind 8→0 @ 90°: '))).toBe(true);
+    });
+
+    it('keeps what the correction could not do, without repeating the headline', () => {
+        expect(lines.some(l => l.startsWith('temperature not recorded'))).toBe(true);
+        expect(lines.some(l => l.startsWith('corrected '))).toBe(false);
+    });
+});
+
+describe('rain', () => {
+    // The knobs are range lost with the whole drive wet (ℓ); the factor is
+    // consumption-linear, k = 1 + δ·p with δ = ℓ / (1 − ℓ).
+    const delta = (loss) => loss / (1 - loss);
+    const k = (c, mode = 'aero_wind') => correctionFactor({ ...STD, ...c }, { mode });
+    const dryFactor = (c = {}) => k(c).factor;
+
+    it('corrects each intensity up to dry by its default: wet road 3%, light 6%, heavy 9%', () => {
+        expect(k({ rain: 'wet_road' }).factor).toBeCloseTo(1 + delta(0.03), 9);
+        expect(k({ rain: 'light' }).factor).toBeCloseTo(1 + delta(0.06), 9);
+        expect(k({ rain: 'heavy' }).factor).toBeCloseTo(1 + delta(0.09), 9);
+        expect(k({ rain: 'light' }).applied).toContain('rain');
+    });
+
+    it('a whole-drive wet test is corrected back by exactly its range lost', () => {
+        // range′ = range × k; a test that lost 6% gets it back: (1 − ℓ) × k = 1.
+        expect((1 - 0.06) * k({ rain: 'light' }).factor).toBeCloseTo(1, 9);
+    });
+
+    it('scales linearly with the share of the drive that was wet; blank is all of it', () => {
+        expect(k({ rain: 'light', rainSharePct: 50 }).factor).toBeCloseTo(1 + delta(0.06) * 0.5, 9);
+        expect(k({ rain: 'light', rainSharePct: 50 }).factor).toBeCloseTo(1.031915, 6);
+        expect(k({ rain: 'heavy', rainSharePct: '' }).factor).toBeCloseTo(1 + delta(0.09), 9);
+        expect(k({ rain: 'heavy', rainSharePct: null }).factor).toBeCloseTo(1 + delta(0.09), 9);
+    });
+
+    it('clamps the share to 0–100%, and 0% is dry', () => {
+        expect(k({ rain: 'heavy', rainSharePct: 150 }).factor).toBeCloseTo(1 + delta(0.09), 9);
+        const none = k({ rain: 'heavy', rainSharePct: 0 });
+        expect(none.factor).toBeCloseTo(1, 9);
+        expect(none.applied).not.toContain('rain');
+    });
+
+    it('dry, none and blank leave the factor alone, are never "missing" and never assumed', () => {
+        for (const rain of [undefined, null, '', 'none']) {
+            const r = k({ rain });
+            expect(r.factor).toBeCloseTo(dryFactor(), 12);
+            expect(r.applied).not.toContain('rain');
+            expect(r.missing).not.toContain('rain');
+            expect(r.assumed.map(a => a.axis)).not.toContain('rain');
+        }
+    });
+
+    it('applies on a mixed cycle too, on top of what the cycle corrects', () => {
+        const mixed = { speedBasis: 'mixed', speedMph: 45, temperatureF: 40 };
+        const dry = k(mixed);
+        const wet = k({ ...mixed, rain: 'light' });
+        expect(wet.skipped.map(s => s.axis)).toContain('speed');
+        expect(wet.applied).toContain('rain');
+        expect(wet.factor / dry.factor).toBeCloseTo(1 + delta(0.06), 9);
+    });
+
+    it('multiplies into the other axes', () => {
+        const cold = { speedMph: 75, temperatureF: 30, altitudeFt: 2000, windMph: 10 };
+        expect(k({ ...cold, rain: 'heavy', rainSharePct: 40 }).factor / k(cold).factor)
+            .toBeCloseTo(1 + delta(0.09) * 0.4, 9);
+    });
+
+    it('only the wind mode reads it: "aero" and "none" leave a wet test as they found it', () => {
+        expect(k({ rain: 'heavy' }, 'aero').factor).toBeCloseTo(k({}, 'aero').factor, 12);
+        expect(k({ rain: 'heavy' }, 'aero').applied).not.toContain('rain');
+        expect(k({ rain: 'heavy' }, 'none').factor).toBe(1);
+    });
+
+    it('runConditions carries rain and the wet share from the run', () => {
+        const c = runConditions({ speed_mph: 70, temperature_f: 70, altitude_ft: 0, rain: 'light', rain_share_pct: 60 });
+        expect(c.rain).toBe('light');
+        expect(c.rainSharePct).toBe(60);
+    });
+
+    it('the breakdown has a rain row, last, with the intensity and share', () => {
+        const c = runConditions({ speed_mph: 70, temperature_f: 70, altitude_ft: 0, rain: 'light', rain_share_pct: 60 });
+        const b = correctionBreakdown(c, { mode: 'aero_wind' });
+        const row = b.rows.at(-1);
+        expect(row).toMatchObject({ axis: 'rain', rain: 'light', sharePct: 60, assumed: false });
+        expect(row.pct).toBeCloseTo(delta(0.06) * 0.6 * 100, 6);
+        expect(correctionBreakdown(runConditions({ speed_mph: 70, temperature_f: 70, altitude_ft: 0 }), { mode: 'aero_wind' })
+            .rows.some(r => r.axis === 'rain')).toBe(false);
+    });
+
+    it('the note lists rain among the corrected axes', () => {
+        expect(correctionNote(k({ rain: 'light' }))).toMatch(/^corrected \+\d+\.\d% for .*rain/);
+    });
+
+    it('the Correction box says the intensity and the share', () => {
+        const box = (run) => correctionBoxText(correctionBreakdown(runConditions({ speed_mph: 70, temperature_f: 70, altitude_ft: 0, ...run }), { mode: 'aero_wind' }));
+        const light = box({ rain: 'light', rain_share_pct: 60 });
+        expect(light.full.rows.at(-1).label).toBe('rain light 60% of drive');
+        expect(light.compact.rows.at(-1).label).toBe('rain');
+        expect(box({ rain: 'heavy' }).full.rows.at(-1).label).toBe('rain heavy');
+        expect(box({ rain: 'wet_road', rain_share_pct: 100 }).full.rows.at(-1).label).toBe('wet road');
+    });
+
+    it('the trace has a rain step for show-the-math', () => {
+        const trace = createTrace();
+        correctionFactor({ ...STD, rain: 'heavy', rainSharePct: 50 }, { mode: 'aero_wind', trace });
+        const rain = trace.node.children.find(s => s.label === 'Rain');
+        expect(rain.result).toBeCloseTo(1 + delta(0.09) * 0.5, 9);
+        expect(trace.constants.get('RAIN_HEAVY_LOSS_PCT')?.value).toBe(9);
     });
 });

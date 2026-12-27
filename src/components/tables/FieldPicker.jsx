@@ -18,7 +18,11 @@ import { groupColumns, tableScopedColumns } from '../../utils/specChart';
  * table is one query away without switching. The column plotted now is always
  * in the list.
  *
+ * A chart that offers a short, fixed list (Charge vs Range) passes `whole`:
+ * every column listed, no scope switch, no filter, no count.
+ *
  * @param {Array}    columns      every column the chart may offer (labeled, unit-aware)
+ * @param {boolean}  [whole]      list every column, without the switch and filter
  * @param {string[]} tableKeys    the keys the table is showing, in its order
  * @param {Function} unitOf       a column's unit as shown
  * @param {'single'|'dual'} mode  one column, or an X and a Y
@@ -26,7 +30,7 @@ import { groupColumns, tableScopedColumns } from '../../utils/specChart';
  * @param {{x, y}}   [axes]       dual: the X and Y keys
  * @param {Function} onChange     single: (key); dual: ({ x, y })
  */
-export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single', value = null, axes = null, onChange }) {
+export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single', value = null, axes = null, whole = false, onChange }) {
     const [query, setQuery] = useState('');
     const [scope, setScope] = useState('table');
 
@@ -34,8 +38,8 @@ export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single
     const inTable = tableScopedColumns(columns, tableKeys, plotted);
 
     // A filter reaches every column; the scope switch only sets the resting list.
-    const needle = query.trim();
-    const listed = needle || scope === 'all' ? columns : inTable;
+    const needle = whole ? '' : query.trim();
+    const listed = whole || needle || scope === 'all' ? columns : inTable;
     const shown = listed.filter(c => columnMatches(c, needle, unitOf));
     const groups = groupColumns(shown);
 
@@ -46,7 +50,7 @@ export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single
 
     return (
         <div className="guide-facet-panel">
-            {columns.length > 8 && (
+            {!whole && columns.length > 8 && (
                 <input
                     type="search"
                     value={query}
@@ -56,19 +60,21 @@ export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single
                     className="form-input guide-facet-panel-search"
                 />
             )}
-            <div className="segmented" role="group" aria-label="Fields listed">
-                {[['table', 'In the table'], ['all', 'All fields']].map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        className={!needle && scope === key ? 'active' : ''}
-                        aria-pressed={!needle && scope === key}
-                        onClick={() => { setScope(key); setQuery(''); }}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
+            {!whole && (
+                <div className="segmented" role="group" aria-label="Fields listed">
+                    {[['table', 'In the table'], ['all', 'All fields']].map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            className={!needle && scope === key ? 'active' : ''}
+                            aria-pressed={!needle && scope === key}
+                            onClick={() => { setScope(key); setQuery(''); }}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            )}
             {mode === 'dual' && (
                 <span className="text-nano">Pick an X and a Y — numbers only</span>
             )}
@@ -122,7 +128,7 @@ export default function FieldPicker({ columns, tableKeys, unitOf, mode = 'single
                     </div>
                 )}
             </div>
-            <span className="text-nano">{shown.length} of {columns.length} fields</span>
+            {!whole && <span className="text-nano">{shown.length} of {columns.length} fields</span>}
         </div>
     );
 }

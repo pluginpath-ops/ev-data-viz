@@ -113,10 +113,20 @@ function rgbToLab({ r, g, b }) {
     return { L: 116 * fy - 16, a: 500 * (fx - fy), b: 200 * (fy - fz) };
 }
 
+// Each hex's Lab, worked out once. Assigning colors compares every candidate
+// with every color placed, so the same few hundred hexes are converted again
+// and again. Bounded by the distinct colors the site ever draws.
+const LAB_OF_HEX = new Map();
+function labOf(hex) {
+    let lab = LAB_OF_HEX.get(hex);
+    if (!lab) { lab = rgbToLab(hexToRgb(hex)); LAB_OF_HEX.set(hex, lab); }
+    return lab;
+}
+
 /** CIE ΔE76 — Euclidean distance in Lab space. */
 function deltaE(hexA, hexB) {
-    const a = rgbToLab(hexToRgb(hexA));
-    const b = rgbToLab(hexToRgb(hexB));
+    const a = labOf(hexA);
+    const b = labOf(hexB);
     return Math.sqrt((a.L - b.L) ** 2 + (a.a - b.a) ** 2 + (a.b - b.b) ** 2);
 }
 
@@ -250,29 +260,53 @@ export function expandPalette(colors, count) {
  * they all score deltaE 0 against `placed`, the strict `>` never fires again,
  * and every remaining run collapses onto `orderedCandidates[0]` — which is
  * exactly what happened past the 7th run before this.
+ *
+ * Kept as running tallies — how often each color is placed, and each
+ * candidate's distance to its nearest placed color, updated as colors are
+ * placed — rather than measured afresh per run. Measuring every candidate
+ * against every placed color for every run was cubic: a scatter of 256
+ * vehicles took ten seconds to color.
  */
-function pickBestSlot(orderedCandidates, placed) {
+function slotPicker(placed) {
+    const all = [...placed];
     const usage = new Map();
-    for (const p of placed) usage.set(p, (usage.get(p) || 0) + 1);
+    const nearest = new Map();   // candidate → ΔE to the nearest placed color
+    for (const p of all) usage.set(p, (usage.get(p) || 0) + 1);
 
-    let bestColor = orderedCandidates[0];
-    let bestMinDelta = -1;
-    let bestUsage = Infinity;
-
-    for (const candidate of orderedCandidates) {
-        const used = usage.get(candidate) || 0;
-        const minDelta = placed.length === 0
-            ? Infinity
-            : Math.min(...placed.map(p => deltaE(candidate, p)));
-
-        // Least-used first; among equally-used, the most visually distant.
-        if (used < bestUsage || (used === bestUsage && minDelta > bestMinDelta)) {
-            bestUsage = used;
-            bestMinDelta = minDelta;
-            bestColor = candidate;
+    const nearestOf = (candidate) => {
+        if (all.length === 0) return Infinity;
+        let d = nearest.get(candidate);
+        if (d === undefined) {
+            d = Infinity;
+            for (const p of all) d = Math.min(d, deltaE(candidate, p));
+            nearest.set(candidate, d);
         }
-    }
-    return bestColor;
+        return d;
+    };
+
+    return {
+        pick(orderedCandidates) {
+            let bestColor = orderedCandidates[0];
+            let bestMinDelta = -1;
+            let bestUsage = Infinity;
+            for (const candidate of orderedCandidates) {
+                const used = usage.get(candidate) || 0;
+                const minDelta = nearestOf(candidate);
+                // Least-used first; among equally-used, the most visually distant.
+                if (used < bestUsage || (used === bestUsage && minDelta > bestMinDelta)) {
+                    bestUsage = used;
+                    bestMinDelta = minDelta;
+                    bestColor = candidate;
+                }
+            }
+            return bestColor;
+        },
+        place(color) {
+            all.push(color);
+            usage.set(color, (usage.get(color) || 0) + 1);
+            for (const [candidate, d] of nearest) nearest.set(candidate, Math.min(d, deltaE(candidate, color)));
+        },
+    };
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -339,7 +373,7 @@ export function resolveChartColors(runs, sessionOverrides = {}, palette = VEHICL
     // the free one, which is why it showed up only once runs were ticked in an
     // order different from their creation dates: thirteen runs, nine colors,
     // and a resolver that returns thirteen distinct ones when asked directly.
-    const placed = sorted.map(r => sessionOverrides[r.id]).filter(Boolean);
+    const slots = slotPicker(sorted.map(r => sessionOverrides[r.id]).filter(Boolean));
 
     // What each run takes from its VEHICLE's curated color (#308).
     //
@@ -395,12 +429,20 @@ export function resolveChartColors(runs, sessionOverrides = {}, palette = VEHICL
         }
     }
 
+    // Extended so there are always at least as many candidates as runs;
+    // otherwise every run past the palette length ties and collapses.
+    // The chosen palette, not a hardcoded one. `resolveChartColors`
+    // always assigned from Okabe-Ito regardless of what the picker was
+    // set to, so choosing House and then clearing an override brought
+    // Okabe-Ito back (#307).
+    const pool = expandPalette(paletteColorsById(palette) ?? TAB10, sorted.length);
+
     for (const run of sorted) {
         let chosen;
 
         if (sessionOverrides[run.id]) {
-            // 1. Transient session override — highest priority, and already in
-            //    `placed` from the pass above, so it is not pushed again below.
+            // 1. Transient session override — highest priority, and already
+            //    placed in `slots` above, so it is not placed again below.
             result[run.id] = sessionOverrides[run.id];
             continue;
 
@@ -428,15 +470,7 @@ export function resolveChartColors(runs, sessionOverrides = {}, palette = VEHICL
             continue;
 
         } else {
-            // 3. Assign an Okabe-Ito slot.
-            // Extended so there are always at least as many candidates as runs;
-            // otherwise every run past the palette length ties and collapses.
-            // The chosen palette, not a hardcoded one. `resolveChartColors`
-            // always assigned from Okabe-Ito regardless of what the picker was
-            // set to, so choosing House and then clearing an override brought
-            // Okabe-Ito back (#307).
-            const pool = expandPalette(paletteColorsById(palette) ?? TAB10, sorted.length);
-
+            // 3. Assign a slot from the palette (`pool`, above).
             // A palette over a curated vehicle: sort candidates by proximity to
             // the curated color, so a palette still leans toward the car's own
             // hue where it can. A palette OVERRIDES the curated color — that is
@@ -446,11 +480,11 @@ export function resolveChartColors(runs, sessionOverrides = {}, palette = VEHICL
             const candidates = (palette !== VEHICLE_PALETTE && near)
                 ? [...pool].sort((a, b) => deltaE(a, near) - deltaE(b, near))
                 : pool;
-            chosen = pickBestSlot(candidates, placed);
+            chosen = slots.pick(candidates);
         }
 
         result[run.id] = chosen;
-        placed.push(chosen);
+        slots.place(chosen);
     }
 
     return result;

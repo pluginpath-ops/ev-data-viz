@@ -28,6 +28,7 @@ import EpaMethodologyDiagram from './epa/EpaMethodologyDiagram';
 import EpaCertificationPaths from './epa/EpaCertificationPaths';
 import EpaCycleSpeedChart from './epa/EpaCycleSpeedChart';
 import CollapsibleSection from './CollapsibleSection';
+import { useEpaDetail } from '../hooks/useEpaDetail';
 import { TWO_CYCLE_KEYS, CURVE_SPEED_RANGE, STANDARD_CONDITIONS } from '../constants/epa';
 import { buildMethodologyModel } from '../utils/epaMethodology';
 import { epaRecordFromTestVehicle, NO_RECORD_REASONS } from '../utils/epaRecordFromTestVehicle';
@@ -39,7 +40,7 @@ import { useRunSelection } from '../hooks/useRunSelection';
 import WindAndElevationFields from './epa/WindAndElevationFields';
 import CorrectionTargetFields from './CorrectionTargetFields';
 import { normalizeCorrectionTarget, accessoryText } from '../utils/correctionSettings';
-import { useViewingConditions } from '../hooks/useViewingConditions';
+import { useViewingConditions, NO_EXTRAS } from '../hooks/useViewingConditions';
 import { PRESENTED_HEIGHT } from '../utils/presentedHeight';
 import FeatureChartButton from './home/FeatureChartButton';
 import { useAxisLimits } from '../hooks/useAxisLimits';
@@ -192,14 +193,19 @@ export default function EpaCurvesView({
     // The curve is drawn under the SHARED correction target — altitude,
     // temperature and accessory load, the same sliders every chart and the
     // vehicle table read — and under two extras of its own, wind and elevation
-    // gain/loss, held in the hook and mirrored to epaConfig so a pop-out is
-    // driven by them (it has no controls, and used to draw standard conditions
-    // whatever the main window showed). Display-time only: none of it touches
-    // stored coefficients, accessory fields, or the standard-condition η.
+    // gain/loss, held in epaConfig.extras so the pop-out, the link (settings
+    // key) and a featured chart draw them too. A pop-out has no controls, so
+    // it only reads them. Display-time only: none of it touches stored
+    // coefficients, accessory fields, or the standard-condition η.
     // Shared with the certification-anchored curves (#237), so the two cannot
     // compute air density slightly differently.
+    const setExtras = useCallback(
+        update => setEpaConfig?.(prev => ({ ...prev, extras: update(prev.extras) })),
+        [setEpaConfig],
+    );
     const conditions = useViewingConditions({
-        driven: presentationMode ? (epaConfig.extras ?? null) : null,
+        values: epaConfig.extras ?? NO_EXTRAS,
+        setValues: presentationMode ? null : setExtras,
         target: correctionTarget,
     });
     const {
@@ -207,11 +213,6 @@ export default function EpaCurvesView({
         windAdjusted, windSpeedMphNum, windDirectionDegNum,
         gradeGainFtNum, gradeDistanceMilesNum, gradeAdjusted,
     } = conditions.derived;
-    const extrasKey = JSON.stringify(conditions.values);
-    useEffect(() => {
-        if (presentationMode) return;
-        setEpaConfig?.(prev => (JSON.stringify(prev.extras) === extrasKey ? prev : { ...prev, extras: JSON.parse(extrasKey) }));
-    }, [extrasKey, presentationMode, setEpaConfig]);
 
     // Overlay real-world range-test points on top of the curve. null = off.
     // 'corrected' scales each point (temp, wind, and elevation gain/loss) to
@@ -231,9 +232,12 @@ export default function EpaCurvesView({
 
     // ── Vehicle lists ─────────────────────────────────────────────────────────
 
-    const selectedVehicles = useMemo(() =>
+    const pickedVehicles = useMemo(() =>
         selectedVehicleIds.map(id => vehicles.find(v => v.id === id)).filter(Boolean),
     [vehicles, selectedVehicleIds]);
+    // The startup read leaves out the coefficient sets and phases this chart
+    // models from (#501); only the selected vehicles' are fetched.
+    const { vehicles: selectedVehicles, loading: epaLoading } = useEpaDetail(pickedVehicles);
 
     // What each selected vehicle is called: its curated name, widened only where
     // two selected vehicles would otherwise read the same.
@@ -722,6 +726,8 @@ export default function EpaCurvesView({
     // same for every chart, and PresentedChart only draws with a selection.
 
     // ── Render ────────────────────────────────────────────────────────────────
+    if (epaLoading) return <div className="empty-state"><p>Loading EPA data…</p></div>;
+
     return (
         <div className="chart-layout">
             {/* ── Left rail: the same rig as the four charts beside it. The

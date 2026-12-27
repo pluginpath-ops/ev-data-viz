@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { simulateWeek, taperMinutes } from '../costToDrive';
-import { dayBars } from '../dayBars';
+import { dayBars, dayParts } from '../dayBars';
 import { normalizeCostToDrive } from '../costToDriveKey';
 import { DEFAULT_COST_TO_DRIVE } from '../../constants/costToDrive';
 
@@ -12,7 +12,7 @@ const profile = (home) => ({
     fast: { basis: 'maxDc', minutes: (a, b) => taperMinutes(75, 170, a, b) },
 });
 const settings = normalizeCostToDrive({ ...DEFAULT_COST_TO_DRIVE, week: 'LDLDLDO', planned: 0b1000000, dailyMi: 45, longMi: 120 });
-const weeks = [{ kw: 11.5, eff: 0.885 }, { kw: 1.44, eff: 0.80 }].map(h => simulateWeek(profile(h), settings));
+const weeks = [{ kw: 11.5, eff: 0.885, warmEff: 0.9 }, { kw: 1.44, eff: 0.80, warmEff: 0.9 }].map(h => simulateWeek(profile(h), settings));
 
 describe('the day by day as bars', () => {
     it('each day ends where the next morning starts', () => {
@@ -41,6 +41,38 @@ describe('the day by day as bars', () => {
                 for (const st of b.stopBands) expect(st.to).toBeGreaterThan(st.from);
             }
         }
+    });
+
+    it('carries each night\'s home ceiling: the most the window could add, never less than what it did', () => {
+        for (const w of weeks) {
+            for (const b of dayBars(w)) expect(b.mostAdd).toBeGreaterThanOrEqual(b.home - 1e-9);
+        }
+        // 120 V: a night the window cuts short added all it could.
+        const cut = dayBars(weeks[1]).filter(b => b.home > 0.05 && Math.abs(b.mostAdd - b.home) < 1e-6);
+        expect(cut.length).toBeGreaterThan(0);
+    });
+
+    it('lists a day\'s parts for the readout: costs that add up, ranges on the bars', () => {
+        const w = weeks[1];
+        for (const view of ['day', 'balance']) {
+            dayBars(w).forEach((b, i) => {
+                const parts = dayParts(b, view, w.rateTiers);
+                const sum = (kind, key) => parts.filter(p => p.kind === kind).reduce((t, p) => t + p[key], 0);
+                expect(sum('home', 'pct')).toBeCloseTo(b.home > 0.05 ? b.home : 0, 6);
+                expect(sum('home', 'cost')).toBeCloseTo(b.home > 0.05 ? w.days[i].night.homeCost : 0, 6);
+                expect(sum('fast', 'cost') + sum('planned', 'cost')).toBeCloseTo(b.cost, 6);
+                // The battery row last; every other part sits somewhere on the bars.
+                expect(parts.at(-1)).toMatchObject({ kind: 'battery' });
+                expect(parts.at(-1).pct).toBeCloseTo(b.next - b.start, 6);
+                for (const p of parts.slice(0, -1)) expect(p.range[1]).toBeGreaterThanOrEqual(p.range[0]);
+            });
+        }
+        // A time-of-use plan: the night in parts, base first, costs by tier.
+        const s = normalizeCostToDrive({ ...settings, rate: 'sdge-ev-tou-5', season: 'winter' });
+        const tou = simulateWeek(profile({ kw: 1.44, eff: 0.80, warmEff: 0.9 }), s);
+        const homes = dayBars(tou).flatMap(b => dayParts(b, 'balance', tou.rateTiers)).filter(p => p.kind === 'home');
+        expect(homes.some(p => p.tier !== tou.rateTiers.base)).toBe(true);
+        expect(homes.reduce((t, p) => t + p.cost, 0)).toBeCloseTo(tou.homeCost, 6);
     });
 
     it('a settled week balances: what goes in comes out', () => {

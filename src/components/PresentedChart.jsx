@@ -3,6 +3,7 @@ import { DEFAULT_SERIES_PALETTE } from '../utils/colorUtils';
 import ChargeCompareView from './ChargeCompareView';
 import RoadTripView from './RoadTripView';
 import SpecChart from './SpecChart';
+import SizeChart from './sizechart/SizeChart';
 import { DEFAULT_READER_MODE } from '../utils/correctionSettings';
 import EpaCurvesView from './EpaCurvesView';
 import PerformanceCompareView from './PerformanceCompareView';
@@ -12,6 +13,8 @@ import CostTimeView from './costToDrive/CostTimeView';
 import WeeklyPlanView from './costToDrive/WeeklyPlanView';
 import HomeChargerView from './costToDrive/HomeChargerView';
 import { DEFAULT_COST_TO_DRIVE } from '../constants/costToDrive';
+import { plotsAll, isSpecChartMode } from '../utils/specChart';
+import { EMPTY_VEHICLE_FILTERS } from '../utils/vehicleFilters';
 
 /**
  * One chart, drawn from a bundle of state with no controls around it.
@@ -40,18 +43,31 @@ export default function PresentedChart({
     vehicles, selectedVehicles, chartMode, chartConfig,
     setChartConfig, compareConfig, roadTripConfig, epaConfig, pairings,
     setCompareConfig = null, setRoadTripConfig = null, setEpaConfig = null,
-    costToDrive = DEFAULT_COST_TO_DRIVE,
+    costToDrive = DEFAULT_COST_TO_DRIVE, vehicleFilters = null,
 }) {
     return (
         <AxisLimitsProvider chartConfig={chartConfig} setChartConfig={setChartConfig}>
-        {selectedVehicles.length > 0 && (chartMode === 'specs' || chartMode === 'specscatter') && (
+        {/* On All, the spec chart plots every vehicle the filters leave, so it
+            needs no selection — only the filters the main tab or the link had. */}
+        {(selectedVehicles.length > 0 || plotsAll(chartConfig, chartMode)) && isSpecChartMode(chartMode) && (
             <SpecChart
                 mode={chartMode}
                 vehicles={selectedVehicles.map(id => vehicles.find(v => v.id === id)).filter(Boolean)}
+                fleet={vehicles}
+                filters={vehicleFilters ?? EMPTY_VEHICLE_FILTERS}
                 chartConfig={chartConfig}
                 setChartConfig={setChartConfig ?? (() => {})}
                 correctionMode={chartConfig?.correctionMode ?? DEFAULT_READER_MODE}
                 correctionTarget={chartConfig?.correctionTarget}
+                presentationMode
+            />
+        )}
+
+        {selectedVehicles.length > 0 && chartMode === 'specsize' && (
+            <SizeChart
+                vehicles={selectedVehicles.map(id => vehicles.find(v => v.id === id)).filter(Boolean)}
+                chartConfig={chartConfig}
+                setChartConfig={setChartConfig ?? (() => {})}
                 presentationMode
             />
         )}
@@ -72,6 +88,7 @@ export default function PresentedChart({
                 vehicles={vehicles}
                 selectedVehicleIds={selectedVehicles}
                 settings={costToDrive}
+                chartConfig={chartConfig}
                 presentationMode
             />
         )}
@@ -81,6 +98,7 @@ export default function PresentedChart({
                 vehicles={vehicles}
                 selectedVehicleIds={selectedVehicles}
                 settings={costToDrive}
+                chart={chartConfig?.homeChargerChart}
                 presentationMode
             />
         )}
@@ -89,6 +107,7 @@ export default function PresentedChart({
             <PerformanceCompareView
                 vehicles={vehicles}
                 selectedVehicleIds={selectedVehicles}
+                chartConfig={chartConfig}
                 presentationMode
             />
         )}
@@ -97,6 +116,7 @@ export default function PresentedChart({
             <PerformanceCurveView
                 vehicles={vehicles}
                 selectedVehicleIds={selectedVehicles}
+                chartConfig={chartConfig}
                 presentationMode
             />
         )}
@@ -113,8 +133,10 @@ export default function PresentedChart({
                 correctionMode={chartConfig?.correctionMode ?? DEFAULT_READER_MODE}
                 correctionTarget={chartConfig?.correctionTarget}
                 handSet={chartConfig?.handSet ?? false}
+                colorPicks={chartConfig?.colorPicks}
                 verboseLabels={chartConfig?.verboseLabels ?? false}
                 palette={chartConfig?.seriesPalette ?? DEFAULT_SERIES_PALETTE}
+                gasCar={costToDrive}
                 presentationMode
             />
         )}
@@ -151,6 +173,7 @@ export default function PresentedChart({
                 correctionMode={chartConfig?.correctionMode ?? DEFAULT_READER_MODE}
                 correctionTarget={chartConfig?.correctionTarget}
                 handSet={chartConfig?.handSet ?? false}
+                colorPicks={chartConfig?.colorPicks}
                 presentationMode
             />
         )}

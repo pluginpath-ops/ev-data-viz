@@ -58,14 +58,18 @@ import { labelRangeCheck } from './labelRangeCheck';
 import { sameSource, findSource, isYouTubeLink, isPlainYouTubeLink, linkProblem, nameStartsWithSource, sourceAbbreviation } from './sources';
 import { isCompositeRun, isInheritedRunId, filterRangeRuns } from './runUtils';
 import { statisticalRuns } from './runListing';
+import { packOffEpa } from './testedRange';
 import { deriveTested } from './performanceDerivations';
 import { resolveVoltageClass } from './platforms';
 import {
     LABEL_RANGE_TOLERANCE_PCT, LABEL_SPREAD_PCT,
-    TESTED_CAPACITY_TOLERANCE_PCT, TESTED_SPREAD_PCT, PACK_BUFFER_PCT_BAND,
+    TESTED_CAPACITY_TOLERANCE_PCT, TEST_PACK_VS_EPA_PCT, TESTED_SPREAD_PCT, PACK_BUFFER_PCT_BAND,
     TEST_WEIGHT_OFFSET_LBS_BAND, VOLTAGE_400_CLASS_BAND, VOLTAGE_800_CLASS_BAND,
     CLAIMED_060_GAP_SEC,
 } from '../constants/epa';
+import { SIZE_PHOTO_FIGURE_PCT, SIZE_PHOTO_HEIGHT_PCT } from '../constants/sizeChart';
+import { profileFromSpecs } from './vehicleProfile';
+import { figuresFromMarks, lengthOffPct } from './sizePhotoMarks';
 
 /** The figures findings are grouped under, in display order. */
 export const CHECK_FIGURES = [
@@ -76,6 +80,7 @@ export const CHECK_FIGURES = [
     { key: 'drive',       label: 'Drive type' },
     { key: 'voltage',     label: 'Voltage' },
     { key: 'performance', label: 'Performance' },
+    { key: 'size',        label: 'Size' },
 ];
 
 /** Every per-vehicle check, with the kind of finding it produces. */
@@ -89,15 +94,20 @@ export const DATA_CHECKS = [
     { key: 'range-test-conditions', figure: 'range',    kind: 'gap',       label: 'Range test missing speed, temperature or altitude' },
     { key: 'tested-vs-label',    figure: 'capacity',    kind: 'disagrees', label: 'EPA tested disagrees with Usable/Gross' },
     { key: 'tested-spread',      figure: 'capacity',    kind: 'disagrees', label: 'EPA tested differs across configurations' },
+    { key: 'test-pack-vs-epa',   figure: 'capacity',    kind: 'disagrees', label: 'Range test pack disagrees with EPA tested' },
     { key: 'usable-over-gross',  figure: 'capacity',    kind: 'disagrees', label: 'Usable larger than Gross' },
     { key: 'buffer-outside',     figure: 'capacity',    kind: 'disagrees', label: 'Usable/Gross buffer outside its validity band' },
-    { key: 'battery-unsorted',   figure: 'capacity',    kind: 'gap',       label: 'vehicles.battery is neither Usable nor Gross' },
+    { key: 'battery-estimated',  figure: 'capacity',    kind: 'gap',       label: 'vehicles.battery is neither Usable nor Gross' },
     { key: 'test-weight-offset', figure: 'weight',      kind: 'disagrees', label: 'Curb weight does not fit EPA test weight' },
     { key: 'drive-vs-epa',       figure: 'drive',       kind: 'disagrees', label: 'Drive type disagrees with EPA' },
     { key: 'voltage-vs-epa',     figure: 'voltage',     kind: 'disagrees', label: 'Voltage does not fit EPA pack voltage' },
     { key: 'no-400v-support',    figure: 'voltage',     kind: 'gap',       label: '400 V class, no 400 V support' },
     { key: 'native-on-800v',     figure: 'voltage',     kind: 'disagrees', label: '800 V class says Native on 400 V' },
     { key: 'claimed-060-quicker', figure: 'performance', kind: 'disagrees', label: 'Claimed 0–60 quicker than tested' },
+    { key: 'size-incomplete',    figure: 'size',        kind: 'gap',       label: 'Some dimensions, not all the Size chart needs' },
+    { key: 'size-inconsistent',  figure: 'size',        kind: 'disagrees', label: 'Dimensions that cannot all be right' },
+    { key: 'size-photo-length', figure: 'size',      kind: 'disagrees', label: 'Size photo length off the spec' },
+    { key: 'size-photo-height',  figure: 'size',        kind: 'disagrees', label: 'Size photo height off the spec' },
 ];
 
 const CHECK_BY_KEY = Object.fromEntries(DATA_CHECKS.map(c => [c.key, c]));
@@ -118,7 +128,7 @@ export const TESTED_RULES = [
 /** The limits, in the order the panel shows them. Each is a knob in constants/knobs.js. */
 export const LIMIT_KEYS = [
     'LABEL_RANGE_TOLERANCE_PCT', 'LABEL_SPREAD_PCT',
-    'TESTED_CAPACITY_TOLERANCE_PCT', 'TESTED_SPREAD_PCT', 'PACK_BUFFER_PCT_BAND',
+    'TESTED_CAPACITY_TOLERANCE_PCT', 'TEST_PACK_VS_EPA_PCT', 'TESTED_SPREAD_PCT', 'PACK_BUFFER_PCT_BAND',
     'TEST_WEIGHT_OFFSET_LBS_BAND', 'VOLTAGE_400_CLASS_BAND', 'VOLTAGE_800_CLASS_BAND',
     'CLAIMED_060_GAP_SEC',
 ];
@@ -126,7 +136,7 @@ export const LIMIT_KEYS = [
 /** The limits as this page load resolved them — local ∥ site ∥ default. */
 export const LOADED_LIMITS = Object.freeze({
     LABEL_RANGE_TOLERANCE_PCT, LABEL_SPREAD_PCT,
-    TESTED_CAPACITY_TOLERANCE_PCT, TESTED_SPREAD_PCT, PACK_BUFFER_PCT_BAND,
+    TESTED_CAPACITY_TOLERANCE_PCT, TEST_PACK_VS_EPA_PCT, TESTED_SPREAD_PCT, PACK_BUFFER_PCT_BAND,
     TEST_WEIGHT_OFFSET_LBS_BAND, VOLTAGE_400_CLASS_BAND, VOLTAGE_800_CLASS_BAND,
     CLAIMED_060_GAP_SEC,
 });
@@ -378,7 +388,7 @@ function capacityFindings(vehicle, links, ctx, limits, testedRule) {
         // that is the same number.
         const matches = labels.filter(l => Math.abs(l.kwh - battery) < 0.05);
         if (!matches.length) {
-            out.push(finding('battery-unsorted', labels.length
+            out.push(finding('battery-estimated', labels.length
                 ? `vehicles.battery ${kwh(battery)} matches neither ${[usableText, grossText].filter(Boolean).join(' nor ')}.`
                 : `vehicles.battery ${kwh(battery)} has no Usable or Gross figure to be sorted into.`,
                 { battery, usable, gross }));
@@ -470,6 +480,93 @@ function dc400Findings(vehicle, ctx) {
     return [];
 }
 
+/** What the Size chart draws from, with the words a finding names each by. */
+const SIZE_FIGURES = [
+    ['length_in', 'length'], ['height_in', 'height'], ['wheelbase_in', 'wheelbase'],
+    ['front_overhang_in', 'front overhang'], ['body_style', 'body style'],
+];
+
+/**
+ * The Size chart's figures (vehicleProfile.js): a vehicle with some dimensions
+ * but not all the chart needs, and dimensions that contradict each other.
+ * A vehicle with no dimensions at all is not listed — that is most of the
+ * fleet, and a list of everything is a list of nothing.
+ */
+function sizeFindings(ctx) {
+    const val = (field) => specValue(ctx, 'dimensions', field);
+    const num = (field) => positive(val(field));
+    const out = [];
+
+    const have = SIZE_FIGURES.filter(([f]) => val(f) != null && val(f) !== '');
+    const lacking = SIZE_FIGURES.filter(([f]) => val(f) == null || val(f) === '');
+    if (have.some(([f]) => f !== 'body_style') && lacking.length > 0) {
+        out.push(finding('size-incomplete',
+            `Has ${have.map(([, w]) => w).join(', ')}; the Size chart also needs ${lacking.map(([, w]) => w).join(', ')}.`,
+            { lacking: lacking.map(([f]) => f).sort() }));
+    }
+
+    const length = num('length_in');
+    const wheelbase = num('wheelbase_in');
+    const front = num('front_overhang_in');
+    const width = num('width_in');
+    const mirrors = num('width_mirrors_in');
+    const tracks = [num('track_front_in'), num('track_rear_in')].filter(Boolean);
+    const problems = [];
+    if (length && wheelbase && wheelbase >= length) problems.push(`wheelbase ${wheelbase} in is not shorter than length ${length} in`);
+    else if (length && wheelbase && front && front >= length - wheelbase) {
+        problems.push(`front overhang ${front} in leaves no rear overhang (length ${length} − wheelbase ${wheelbase} = ${oneDp(length - wheelbase)} in)`);
+    }
+    if (width && mirrors && mirrors <= width) problems.push(`width incl. mirrors ${mirrors} in is not wider than width ${width} in`);
+    if (width && tracks.some(t => t >= width)) problems.push(`a track of ${Math.max(...tracks)} in is as wide as the body (${width} in)`);
+    if (problems.length > 0) {
+        out.push(finding('size-inconsistent', `${problems.join('; ')}.`.replace(/^./, c => c.toUpperCase()),
+            { length, wheelbase, front, width, mirrors, tracks: ascending(tracks) }));
+    }
+    return out;
+}
+
+/**
+ * Size photos whose marks disagree with the specs they are scaled by: the side
+ * photo's wheelbase, either photo's height. Checked on the photo the vehicle
+ * draws, inherited or its own — a variant with a longer wheelbase needs its
+ * own photo, and this is how a curator finds out.
+ */
+function sizePhotoFindings(vehicle, ctx) {
+    const photos = vehicle.size_photos;
+    if (!photos?.side && !photos?.front && !photos?.rear) return [];
+    const profile = profileFromSpecs(ctx.specs);
+    const out = [];
+    const note = (view) => {
+        const from = vehicle.inheritedFrom?.sizePhotos?.[view];
+        return from ? ` (photo inherited from ${from.name})` : '';
+    };
+    const off = (read, spec) => (read != null && spec ? ((read - spec) / spec) * 100 : null);
+
+    const side = photos.side ? figuresFromMarks('side', photos.side, profile) : null;
+    // Side photos are scaled from the wheelbase, so the check is the length,
+    // relative to how short a good photo reads (SIZE_PHOTO_LENGTH_BASELINE_PCT).
+    const len = lengthOffPct(side, profile);
+    if (len != null && Math.abs(len) > SIZE_PHOTO_FIGURE_PCT) {
+        out.push(finding('size-photo-length',
+            `The side photo's bumpers read ${oneDp(side.length)} in apart at its wheelbase scale; the length spec is ${profile.length} in (${len > 0 ? '+' : ''}${oneDp(len)}% against a good photo)${note('side')}.`,
+            { read: oneDp(side.length), spec: profile.length }));
+    }
+
+    const heights = [];
+    for (const view of ['side', 'front', 'rear']) {
+        if (!photos[view]) continue;
+        const read = view === 'side' ? side : figuresFromMarks(view, photos[view], profile);
+        const h = off(read?.height, profile.height);
+        if (h != null && Math.abs(h) > SIZE_PHOTO_HEIGHT_PCT) heights.push({ view, read: oneDp(read.height), pct: h });
+    }
+    if (heights.length > 0) {
+        out.push(finding('size-photo-height',
+            `${heights.map(h => `The ${h.view} photo reads ${h.read} in tall (${h.pct > 0 ? '+' : ''}${oneDp(h.pct)}%)${note(h.view)}`).join('; ')}; the height spec is ${profile.height} in.`,
+            { reads: heights.map(h => `${h.view}:${h.read}`), spec: profile.height }));
+    }
+    return out;
+}
+
 /**
  * A manufacturer's claim quicker than anyone measured.
  *
@@ -535,6 +632,42 @@ function rangeConditionFindings(vehicle, sessionOf) {
         `${n} range test${n === 1 ? ' lacks' : 's lack'} conditions a correction needs: ${listed.join('; ')}`
         + `${more ? `; and ${more} more` : ''}. Corrected from assumed values until filled.`,
         { tests: lacking.map(t => `${t.run.id}:${t.blank.join('+')}`).sort() })];
+}
+
+/**
+ * Range tests whose implied pack sits off EPA tested (owner, 2026-11-06).
+ *
+ * EPA tested is the usable figure read most consistently, so a test is held
+ * against it — not against the figure calculations fell back to when it was
+ * set aside, and not against Usable or Gross. One finding per vehicle naming
+ * each test, as the conditions check does; the test's own Energy out carries
+ * the same mark (RunSpecRows). Against the primary configuration, or the only one;
+ * several with none primary is `no-primary`'s finding.
+ *
+ * Counted tests only, and not composites or inherited copies: they are some
+ * other vehicle's tests, flagged there.
+ */
+function testPackFindings(vehicle, links, limits) {
+    const config = links.primary ?? (links.judged.length === 1 ? links.judged[0] : null);
+    const epa = config?.testedKwh;
+    if (!(epa > 0)) return [];
+    const off = filterRangeRuns(statisticalRuns(vehicle))
+        .filter(r => !isCompositeRun(r) && !isInheritedRunId(r.id))
+        .map(run => ({ run, off: packOffEpa(run, epa, limits.TEST_PACK_VS_EPA_PCT) }))
+        .filter(t => t.off);
+    if (!off.length) return [];
+    const name = (r) => r.name || r.source || `test ${r.id}`;
+    const listed = off.slice(0, LISTED_TESTS).map(({ run, off: o }) =>
+        `${name(run)} (${kwh(o.packKwh)}, ${pct(Math.abs(o.offPct))} ${o.offPct > 0 ? 'above' : 'below'})`);
+    const more = off.length - listed.length;
+    const anyAbove = off.some(t => t.off.offPct > 0);
+    const anyBelow = off.some(t => t.off.offPct < 0);
+    return [finding('test-pack-vs-epa',
+        `${off.length} range test${off.length === 1 ? ' implies a pack' : 's imply packs'} more than `
+        + `${limits.TEST_PACK_VS_EPA_PCT}% from EPA tested ${kwh(epa)}: ${listed.join('; ')}${more ? `; and ${more} more` : ''}.`
+        + (anyAbove ? ' Above usually means the test drove on past 0% at low speed.' : '')
+        + (anyBelow ? ' Below is a faded pack, a wrong link, or a mistyped energy or SoC.' : ''),
+        { epa, tests: off.map(t => `${t.run.id}:${oneDp(t.off.packKwh)}`).sort() })];
 }
 
 // ── The fleet ───────────────────────────────────────────────────────────────
@@ -618,11 +751,14 @@ export function runDataChecks(vehicles = [], {
                 ...rangeFindings(vehicle, links, ctx, limits),
                 ...rangeConditionFindings(vehicle, sessionOf),
                 ...capacityFindings(vehicle, links, ctx, limits, testedRule),
+                ...testPackFindings(vehicle, links, limits),
                 ...weightFindings(links, ctx, limits),
                 ...driveFindings(links, ctx),
                 ...voltageFindings(links, ctx, limits),
                 ...dc400Findings(vehicle, ctx),
                 ...performanceFindings(ctx, perf, limits),
+                ...sizeFindings(ctx),
+                ...sizePhotoFindings(vehicle, ctx),
             ], skipsByKey);
             const open = findings.filter(f => !f.skipped);
             return {

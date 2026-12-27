@@ -72,6 +72,10 @@ export const CHART_CATEGORIES = [
             // where nobody found them, and searched together rather than one
             // at a time. Road Trip's own view, drawn as its optimizer variant.
             { key: 'optimizer', label: 'Trip Optimizer' },
+            // Every vehicle the filters leave, placed by how long a stop takes
+            // against how far a pack goes: the spec chart's scatter, its
+            // picker cut to range and charging fields (specChart.js).
+            { key: 'chargevrange', label: 'Charge vs Range' },
         ],
     },
     {
@@ -84,9 +88,9 @@ export const CHART_CATEGORIES = [
         label: 'Cost & Time',
         modes: [
             { key: 'drivesetup', label: 'Your Driving' },
-            { key: 'drivecost', label: 'Compare' },
+            { key: 'drivecost', label: 'Monthly Cost & Time' },
             { key: 'driveplan', label: 'Weekly Charging Plan' },
-            { key: 'drivecharger', label: 'Home Charger' },
+            { key: 'drivecharger', label: 'Charging Speeds' },
         ],
     },
     {
@@ -126,6 +130,8 @@ export const CHART_CATEGORIES = [
             // lights Chart for either.
             { key: 'specs',       label: 'Chart' },
             { key: 'specscatter', label: 'Chart', navAlias: 'specs' },
+            // The selected vehicles drawn to one scale from their dimensions.
+            { key: 'specsize',    label: 'Size' },
         ],
     },
 ];

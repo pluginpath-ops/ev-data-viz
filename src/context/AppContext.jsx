@@ -503,6 +503,32 @@ export function AppProvider({ children }) {
         }
     };
 
+    // ── Move run to a different vehicle ───────────────────────────────────────
+
+    /**
+     * A test moves up the lineage (or anywhere): its composites change on both
+     * ends, and on every variant that reads it, before or after. The heirs are
+     * worked out on the fleet as it stood, then again on the one re-read after
+     * the write, so a vehicle that gains the test and one that loses it are both
+     * rebuilt.
+     */
+    const moveRunToVehicle = async (sourceVehicleId, run, targetVehicleId) => {
+        const feeds = feedsComposites(sourceVehicleId, run.id);
+        const before = feeds ? inheritorsOf(run.id) : [];
+        try {
+            await dataService.moveRunToVehicle(run.id, targetVehicleId);
+            const fleet = await softRefreshVehicles();
+            showSuccess(`Test moved to ${vehicles.find(v => v.id === targetVehicleId)?.name || 'vehicle'}`);
+            if (!feeds) return;
+            const after = [targetVehicleId, ...lineageInheritors(targetVehicleId, fleet)];
+            const affected = new Set([sourceVehicleId, ...before, ...after]);
+            await Promise.all([...affected].map(id => refreshComposites(id, { fleet })));
+        } catch (error) {
+            logIfUnauthorized('move_run', 'run', run.id, error);
+            showError('Error moving test: ' + error.message);
+        }
+    };
+
     const duplicateRun = async (vehicleId, runId) => {
         try {
             const vehicle = vehicles.find(v => v.id === vehicleId);
@@ -562,6 +588,10 @@ export function AppProvider({ children }) {
                     case 'startSoc':        normalized.start_soc          = toNum(v);  break;
                     case 'endSoc':          normalized.end_soc            = toNum(v);  break;
                     case 'speedMph':        normalized.speed_mph          = toNum(v);  break;
+                    case 'rain':            normalized.rain               = v || null; break;
+                    case 'rainSharePct':    normalized.rain_share_pct     = toNum(v);  break;
+                    case 'avgSpeedMph':     normalized.avg_speed_mph      = toNum(v);  break;
+                    case 'driveTimeMin':    normalized.drive_time_min     = toNum(v);  break;
                     case 'distanceMiles':   normalized.distance_miles     = toNum(v);  break;
                     case 'energyKwh':       normalized.energy_kwh         = toNum(v);  break;
                     case 'chargeEnergyKwh': normalized.charge_energy_kwh  = toNum(v);  break;
@@ -572,6 +602,7 @@ export function AppProvider({ children }) {
                     case 'chargerCurrentClass': normalized.charger_current_class_a = toChargerCurrent(v); break;
                     case 'altitudeFt':      normalized.altitude_ft       = toNum(v);  break;
                     case 'elevationGainFt': normalized.elevation_gain_ft  = toNum(v);  break;
+                    case 'windSpeedMph':    normalized.avg_wind_speed_mph = toNum(v);  break;
                     case 'sourceUrl':       normalized.source_url         = v;         break;
                     default:                normalized[k] = v;                         break;
                 }
@@ -1082,6 +1113,51 @@ export function AppProvider({ children }) {
         }
     };
 
+    // A size photo (docs/size-photos-plan.md): saved, then patched into the
+    // vehicle's own photos; inheritance resolves the rest on the next render.
+    // Rethrows, so the editor keeps the curator's work on a failed save.
+    const saveSizePhoto = async (vehicleId, view, save) => {
+        try {
+            const row = await dataService.saveSizePhoto(vehicleId, view, save);
+            setVehicles(prev => prev.map(v => v.id === vehicleId
+                ? { ...v, size_photos: { ...(v.size_photos ?? {}), [view]: row } } : v));
+            return row;
+        } catch (error) {
+            logIfUnauthorized('save_size_photo', 'vehicle', vehicleId, error);
+            showError('Error saving the size photo: ' + error.message);
+            throw error;
+        }
+    };
+
+    // A vehicle's own copy of the size photo it inherits (SizePhotoSection).
+    const copySizePhoto = async (vehicleId, view, from) => {
+        try {
+            const row = await dataService.copySizePhoto(vehicleId, view, from);
+            setVehicles(prev => prev.map(v => v.id === vehicleId
+                ? { ...v, size_photos: { ...(v.size_photos ?? {}), [view]: row } } : v));
+            return row;
+        } catch (error) {
+            logIfUnauthorized('copy_size_photo', 'vehicle', vehicleId, error);
+            showError('Error copying the size photo: ' + error.message);
+            return null;
+        }
+    };
+
+    const deleteSizePhoto = async (vehicleId, view) => {
+        const row = vehicles.find(v => v.id === vehicleId)?.size_photos?.[view];
+        try {
+            await dataService.deleteSizePhoto(vehicleId, view, row?.original_url ?? null);
+            setVehicles(prev => prev.map(v => {
+                if (v.id !== vehicleId) return v;
+                const { [view]: _gone, ...rest } = v.size_photos ?? {};
+                return { ...v, size_photos: rest };
+            }));
+        } catch (error) {
+            logIfUnauthorized('delete_size_photo', 'vehicle', vehicleId, error);
+            showError('Error deleting the size photo: ' + error.message);
+        }
+    };
+
     const backfillVehicleThumbnails = async (onProgress) => {
         const result = await dataService.backfillVehicleThumbnails(onProgress);
         // Re-read rather than patching locally: the backfill writes rows this
@@ -1501,6 +1577,7 @@ export function AppProvider({ children }) {
 
     /** Pass-through: the test vehicles a variant's EPA suggestions are ranked from (#341). */
     const getEpaSuggestionCandidates = (query) => dataService.getEpaSuggestionCandidates(query);
+    const getEpaDetail = (testVehicleIds) => dataService.getEpaDetail(testVehicleIds);
 
     const linkEpaTestVehicle = async (vehicleId, groupId, confidence, notes) => {
         try {
@@ -2253,6 +2330,7 @@ export function AppProvider({ children }) {
         createVariant,
         deleteVehicle,
         copyRunToVehicle,
+        moveRunToVehicle,
         duplicateRun,
         addRun,
         updateRun,
@@ -2263,6 +2341,9 @@ export function AppProvider({ children }) {
         createTag,
         syncVehicleTags,
         uploadVehicleImage,
+        saveSizePhoto,
+        copySizePhoto,
+        deleteSizePhoto,
         backfillVehicleThumbnails,
         backfillChargeSummaries,
         rebuildAllComposites,
@@ -2315,6 +2396,7 @@ export function AppProvider({ children }) {
         setRunsSession,
         searchEpaTestVehicles,
         getEpaSuggestionCandidates,
+        getEpaDetail,
         linkEpaTestVehicle,
         createAndLinkEpaTestVehicle,
         importEpaCsiTestVehicles,

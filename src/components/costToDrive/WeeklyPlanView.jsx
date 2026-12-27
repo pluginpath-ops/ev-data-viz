@@ -6,9 +6,10 @@
  * comparison stacked below (another charger level, or the other season), and
  * the gas car's week collapsed by default.
  *
- * Owner, 2026-11-07: the bars day by day in time order first (mockup A3), the
- * bars as charge in and used behind the same picker, the line kept as the third. The
- * vehicle is a dropdown, which holds any number of them.
+ * Owner, 2026-11-16: the default is the bars as charge in and used, with the
+ * battery's level as a line beneath them on the same days; the bars in time
+ * order (mockup A3, the default from 2026-11-07) and the week as a line alone
+ * stay behind the picker. The vehicle is a dropdown, which holds any number of them.
  *
  * The vehicle, the chart and the comparison are picked here and are not in
  * the link: the key holds the reader's week, and every vehicle selected is in
@@ -18,11 +19,12 @@ import { useMemo, useState } from 'react';
 import { vehicleLabel } from '../../utils/specHelpers';
 import { filterRangeRuns } from '../../utils/runUtils';
 import { SERIES_NEUTRAL } from '../../utils/colorUtils';
+import FastSpeedNote from './FastSpeedNote';
 import { HOME_LEVELS, HOME_LEVEL_ORDER } from '../../constants/costToDrive';
 import {
-    simulateWeek, dollars, minutesText, weekSummary, gasCarName, chargingText, chargerText,
+    simulateWeek, dollars, minutesText, weekSummary, gasCarName, chargingText, chargerText, chargingTiers,
 } from '../../utils/costToDrive';
-import { useCostToDrive } from '../../hooks/useCostToDrive';
+import { useCostToDrive, noCityFigure } from '../../hooks/useCostToDrive';
 import { PRESENTED_HALF_HEIGHT } from '../../utils/presentedHeight';
 import ChartInfoBubble from '../ChartInfoBubble';
 import CostToDriveSidebar from './CostToDriveSidebar';
@@ -30,15 +32,18 @@ import WeekLineChart from './WeekLineChart';
 import DayBarsChart from './DayBarsChart';
 import PlanTable from './PlanTable';
 import { levelLabel } from './HomeLevelPicker';
+import { useChartSetting } from '../../hooks/useChartSetting';
 
 /** Where the everyday battery range ends, drawn dashed on the week's line. */
 const GUIDES_PCT = [10, 80];
 
-/** "3 fast stops · 1 h 8 min · $23 fast + $49 home per week". */
+/** "3 fast stops (+1 a month) · 1 h 8 min · $23 fast + $49 home per week". */
 function weekLine(week) {
-    const stops = week.stopCount === 0
+    const n = week.stops.length;
+    const month = week.monthly ? ' a month' : '';
+    const stops = !n && !week.monthly
         ? 'No fast stops'
-        : `${week.stopCount} fast stop${week.stopCount === 1 ? '' : 's'} · ${minutesText(week.fastMinutes)}`;
+        : `${n ? `${n} fast stop${n === 1 ? '' : 's'}${month && ' (+1 a month)'}` : `1 fast stop${month}`} · ${minutesText(week.fastMinutes)}`;
     return `${stops} · ${dollars(week.fastCost)} fast + ${dollars(week.homeCost)} home per week`;
 }
 
@@ -53,34 +58,43 @@ function chartOf(week, profile) {
         right: (v) => `${Math.round(v / miPerPct)}%`,
         guides: GUIDES_PCT.map(p => p * miPerPct),
         stops: week.stops.map(s => ({ from: s.hour, to: s.endHour, planned: s.planned, label: `${Math.round(s.minutes)}m` })),
+        windows: week.windows,
+        tiers: chargingTiers(week),
     };
 }
 
-/** The plan's charts, first the default. */
+/** The plan's charts, first the default (owner's names, 2026-11-16). */
 const PLAN_CHARTS = [
-    ['day', 'Day by day'],
-    ['balance', 'Day by day, charge in and used'],
-    ['line', 'The week as a line'],
+    ['balance', 'Daily consumption and charging'],
+    ['day', 'Daily SoC and charging'],
+    ['line', 'State of charge (line chart)'],
 ];
+/** The default holds the battery's level beneath its bars: taller. */
+const BALANCE_HEIGHT = '460px';
 
 const seasonText = (s, season) => season === 'winter' ? `Winter, ${s.winterF}°F` : `Summer, ${s.summerF}°F`;
 
 /** The week as the picked chart: bars (either reading) or the line. */
-function PlanChart({ kind, week, profile, ...chart }) {
-    if (kind === 'line') return <WeekLineChart {...chartOf(week, profile)} yLabel="Range left (mi)" {...chart} />;
-    return <DayBarsChart week={week} view={kind} {...chart} />;
+function PlanChart({ kind, week, profile, presentationMode, height, ...chart }) {
+    if (kind === 'line') return <WeekLineChart {...chartOf(week, profile)} yLabel="Range left (mi)" presentationMode={presentationMode} height={height} {...chart} />;
+    const tall = kind === 'balance' && !presentationMode ? BALANCE_HEIGHT : height;
+    return <DayBarsChart week={week} view={kind} presentationMode={presentationMode} height={tall} {...chart} />;
 }
 
-export default function WeeklyPlanView({ vehicles, selectedVehicleIds, settings, onChange, presentationMode = false }) {
+export default function WeeklyPlanView({ vehicles, selectedVehicleIds, settings, onChange, presentationMode = false, chartConfig = null, setChartConfig = null }) {
     const priced = useCostToDrive(vehicles, selectedVehicleIds, settings);
     const shown = priced.filter(p => !p.missing);
-    const [pickedId, setPickedId] = useState(null);
-    const [chartKind, setChartKind] = useState('day');
+    // The plan's chart choices live in chartConfig.weeklyPlan, so a sub-tab
+    // switch, the link (settings key) and a featured comparison keep them.
+    const cfg = [chartConfig, setChartConfig, 'weeklyPlan'];
+    const [pickedId, setPickedId] = useChartSetting(...cfg, 'pickedId', null);
+    const [chartKind, setChartKind] = useChartSetting(...cfg, 'chartKind', PLAN_CHARTS[0][0]);
     const entry = shown.find(p => p.vehicle.id === pickedId) ?? shown[0] ?? null;
 
     // The comparison: none, the other season, or another charger level.
-    const [compare, setCompare] = useState('none');
-    const [compareLevel, setCompareLevel] = useState(settings.level === 0 ? 4 : 0);
+    const [compare, setCompare] = useChartSetting(...cfg, 'compare', 'none');
+    // Until one is chosen, the level beside the reader's own.
+    const [compareLevel, setCompareLevel] = useChartSetting(...cfg, 'compareLevel', settings.level === 0 ? 4 : 0);
     const otherSeason = settings.season === 'winter' ? 'summer' : 'winter';
     const levelSettings = useMemo(() => ({ ...settings, level: compareLevel }), [settings, compareLevel]);
     const atLevel = useCostToDrive(vehicles, entry ? [entry.vehicle.id] : [], levelSettings)[0] ?? null;
@@ -99,7 +113,7 @@ export default function WeeklyPlanView({ vehicles, selectedVehicleIds, settings,
 
     return (
         <div className="chart-layout">
-            {!presentationMode && <CostToDriveSidebar settings={settings} onChange={onChange} />}
+            {!presentationMode && <CostToDriveSidebar settings={settings} onChange={onChange} cityless={noCityFigure(priced)} />}
             <div className="chart-main">
                 {!entry && (
                     <p className="text-note">
@@ -152,6 +166,7 @@ export default function WeeklyPlanView({ vehicles, selectedVehicleIds, settings,
                                     <span className="text-secondary">{weekLine(week)}</span>
                                 </div>
                             )}
+                            <FastSpeedNote entries={[entry]} />
                             <PlanChart
                                 kind={chartKind}
                                 week={week}
@@ -207,7 +222,8 @@ export default function WeeklyPlanView({ vehicles, selectedVehicleIds, settings,
                                 </div>
                             )}
 
-                            {!presentationMode && (
+                            {/* The gas car's week; none with None picked. */}
+                            {!presentationMode && settings.gasCompare && (
                                 <div className="mt-4 flex flex-col gap-3">
                                     <button type="button" className={`subgroup-header${gasOpen ? ' is-open' : ''}`}
                                             aria-expanded={gasOpen} onClick={() => setGasOpen(o => !o)}>

@@ -1,6 +1,7 @@
 import { DEFAULT_ASSUMPTIONS, ASSUMPTION_RANGES } from '../utils/vehicleTable';
 import CorrectionTargetFields from './CorrectionTargetFields';
 import { targetDiffers, correctionTargetText } from '../utils/correctionSettings';
+import { useSliderDraft } from '../hooks/useSliderDraft';
 
 /**
  * The vehicle table's assumption inputs, without a frame: the charge window,
@@ -11,10 +12,13 @@ import { targetDiffers, correctionTargetText } from '../utils/correctionSettings
  * same controls and cannot disagree with the cell the reader came from.
  *
  * It offers only what the shown columns read (`needed`).
+ *
+ * Every slider sets its value on release (useSliderDraft): each step rebuilds
+ * every vehicle's row, which on All lagged seconds behind the thumb.
  */
 const money = (n) => `$${n.toFixed(2)}`;
 
-function Slider({ name, value, onChange, label }) {
+function Slider({ name, value, onChange, label, release }) {
     const { min, max, step } = ASSUMPTION_RANGES[name];
     return (
         <input
@@ -26,6 +30,7 @@ function Slider({ name, value, onChange, label }) {
             value={value}
             aria-label={label}
             onChange={e => onChange(Number(e.target.value))}
+            {...release}
         />
     );
 }
@@ -48,8 +53,9 @@ export function assumptionSummary({ assumptions, needed, units, correctionTarget
 
 export default function VehicleAssumptionFields({ assumptions, needed, units, onChange, correctionTarget, onCorrectionTargetChange }) {
     const unit = units === 'metric' ? 'km' : 'mi';
-    const a = { ...DEFAULT_ASSUMPTIONS, ...assumptions };
-    const set = (key) => (value) => onChange({ ...a, [key]: value });
+    const { shown, edit, release } = useSliderDraft(assumptions, onChange);
+    const a = { ...DEFAULT_ASSUMPTIONS, ...shown };
+    const set = (key) => (value) => edit({ ...a, [key]: value });
     const shows = (key) => needed.has(key);
 
     return (
@@ -59,8 +65,8 @@ export default function VehicleAssumptionFields({ assumptions, needed, units, on
                     <span className="assumption-field-name">
                         Charge from <span className="text-data">{a.windowFrom}%</span> to <span className="text-data">{a.windowTo}%</span>
                     </span>
-                    <Slider name="windowFrom" label="Charge from" value={a.windowFrom} onChange={set('windowFrom')} />
-                    <Slider name="windowTo" label="Charge to" value={a.windowTo} onChange={set('windowTo')} />
+                    <Slider name="windowFrom" label="Charge from" value={a.windowFrom} onChange={set('windowFrom')} release={release} />
+                    <Slider name="windowTo" label="Charge to" value={a.windowTo} onChange={set('windowTo')} release={release} />
                     <span className="text-note">
                         Read off each car’s own charging test where one covers the window. A spec gives
                         only 10→80%, so for any other window a car without a test is blank.
@@ -72,7 +78,7 @@ export default function VehicleAssumptionFields({ assumptions, needed, units, on
                     <span className="assumption-field-name">
                         A charging stop adds <span className="text-data">{a.addDistance} {unit}</span>
                     </span>
-                    <Slider name="addDistance" value={a.addDistance} onChange={set('addDistance')} />
+                    <Slider name="addDistance" value={a.addDistance} onChange={set('addDistance')} release={release} />
                     <span className="text-note">
                         Used by “Time to add”, starting from the bottom of the charge window; the top of the window does not limit it.
                     </span>
@@ -88,7 +94,7 @@ export default function VehicleAssumptionFields({ assumptions, needed, units, on
                                 type="button"
                                 className={a.rangeBasis === value ? 'active' : ''}
                                 aria-pressed={a.rangeBasis === value}
-                                onClick={() => set('rangeBasis')(value)}
+                                onClick={() => onChange({ ...a, rangeBasis: value })}
                             >
                                 {label}
                             </button>
@@ -105,7 +111,7 @@ export default function VehicleAssumptionFields({ assumptions, needed, units, on
                     <span className="assumption-field-name">
                         Electricity at home <span className="text-data">{money(a.homePrice)}/kWh</span>
                     </span>
-                    <Slider name="homePrice" value={a.homePrice} onChange={set('homePrice')} />
+                    <Slider name="homePrice" value={a.homePrice} onChange={set('homePrice')} release={release} />
                 </label>
             )}
             {shows('fastPrice') && (
@@ -113,11 +119,11 @@ export default function VehicleAssumptionFields({ assumptions, needed, units, on
                     <span className="assumption-field-name">
                         DC fast charging <span className="text-data">{money(a.fastPrice)}/kWh</span>
                     </span>
-                    <Slider name="fastPrice" value={a.fastPrice} onChange={set('fastPrice')} />
+                    <Slider name="fastPrice" value={a.fastPrice} onChange={set('fastPrice')} release={release} />
                 </label>
             )}
             {shows('conditions') && (
-                <CorrectionTargetFields target={correctionTarget} onChange={onCorrectionTargetChange} />
+                <CorrectionTargetFields target={correctionTarget} onChange={onCorrectionTargetChange} commitOnRelease />
             )}
             {(shows('homePrice') || shows('fastPrice')) && (
                 <span className="text-note">

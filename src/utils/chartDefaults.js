@@ -12,6 +12,7 @@
  */
 import { DEFAULT_SERIES_PALETTE } from './colorUtils';
 import { NO_VEHICLE_BASES } from './vehicleBase';
+import { NO_PICKS } from './colorPicks';
 import { DEFAULT_CORRECTION_TARGET, DEFAULT_READER_MODE } from './correctionSettings';
 import { DEFAULT_ASSUMPTIONS } from './vehicleTable';
 
@@ -27,6 +28,8 @@ export function defaultChartConfig() {
         xAxis: 'soc',
         yAxis: 'chargeRate',
         y2Axis: null,
+        // Which range the range axes and range-rate axes rest on: 'tested' | 'epa'.
+        rangeBasis: 'tested',
         selectedRuns: [],
         // Time-axis alignment is on by default (#195): unaligned, every run
         // starts at zero whatever SoC it began at, which compares nothing.
@@ -53,18 +56,30 @@ export function defaultChartConfig() {
         // (utils/vehicleBase.js). Lives here so the pop-out window gets it with
         // the rest of the chart's state.
         vehicleBases: NO_VEHICLE_BASES,
+        // The hand-set colors, per chart and per vehicle set
+        // (utils/colorPicks.js). Here so a sub-tab switch, the pop-out and the
+        // link keep them; the views used to hold them.
+        colorPicks: NO_PICKS,
         // The vehicle table's assumptions (utils/vehicleTable.js): the charge
         // window, the stop distance, electricity prices. Here so the table and
         // the spec chart, which plots its calculated columns, share one set.
         assumptions:    { ...DEFAULT_ASSUMPTIONS },
         // What the spec chart plots: the 'selection', or 'all' the vehicles the
-        // filters leave (#450).
-        specScope:      'selection',
+        // filters leave (#450). Unset, the mode's own (specChart.js SPEC_CHART_MODES).
+        specScope:      null,
+        // Charge vs Range (Charging & Range): its own two columns and scope,
+        // so the Specifications scatter keeps what the reader set there.
+        chargeRangeX:     null,
+        chargeRangeY:     null,
+        chargeRangeScope: null,
+        scatterMedians: true,   // both scatters' dashed median lines (settings key `scm`)
         specsField:     null,   // selected column key for the spec chart's bars (a table column, #450)
         // Range & Efficiency's chart type and efficiency unit. Held here, not in
         // the view, so a link — and the pop-out — draw the chart the sender saw.
         rangeChartType: DEFAULT_RANGE_CHART_TYPE,
         effUnit:        DEFAULT_EFFICIENCY_UNIT,
+        // Charging Speeds' chart ('cost' or 'time'), held here so a link and the pop-out draw it.
+        homeChargerChart: 'cost',
         scatterXField:  null,   // selected X column key for the spec chart's scatter
         scatterYField:  null,   // selected Y column key for the spec chart's scatter
         // The reader's correction (utils/correctionSettings.js): what every
@@ -90,7 +105,7 @@ export function defaultRoadTripConfig() {
         mode: 'distance', startSoc: 90, minSoc: 10, destinationMinSoc: 10,
         legDistance: 150, chargeTime: 30,
         totalDistance: 500, speed: 70,
-        overhead: 5,              // per-stop overhead minutes (applies to EV and ICE)
+        overhead: 5,              // per-stop overhead minutes, EV charging stops only (the gas car's stop is its own fill-up, #555)
         yAxis: 'chargeTime',      // 'distance' | 'chargeTime' | 'byTest'
         xAxis: 'totalTime',       // 'totalTime' | 'driveTime' — Road Trip's timeline
         sweepYAxis: 'totalTime',  // 'totalTime' | 'driveTime' | 'chargeTime' | 'avgSpeed' (Trip Optimizer)
@@ -100,6 +115,9 @@ export function defaultRoadTripConfig() {
         // The map first: it answers both settings at once, which is what the
         // tab is for; the sweeps are its slices, a click away.
         optimizerChart: 'map',    // 'map' | 'speed' | 'tripDist' (charge per stop)
+        // The ticked rows, by pair key, shared with Trip Optimizer; the view
+        // fills it on first sight of a vehicle, as Charge Stop's does.
+        selected: [],
         bestPlan: true,           // each sweep point takes the best of the other setting
         // The speeds the BEST plan may use. The fastest is still drawn, and
         // labeled as such: 95 mph wins on a fast charger, and nobody should

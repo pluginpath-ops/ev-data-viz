@@ -43,6 +43,22 @@ import { DATA_CATEGORIES, hasDataCategory } from './vehicleDataCategories';
 import { ownValues } from './vehicleInheritance';
 import { yearSpan } from './vehicleImportPlan';
 
+/** The Size chart's views, in the order the filter and the previews list them. */
+export const SIZE_PHOTO_VIEWS = ['side', 'front', 'rear'];
+
+/**
+ * The views the Curation filter asks to HAVE a photo of: "Side photo" included.
+ * Excluded ones ask for none, so there is nothing to show. The cards and rows
+ * preview these (SizePhotoStrip).
+ */
+export function photoViewsAsked(filters) {
+    const asked = facetState(filters, 'curation').in;
+    return SIZE_PHOTO_VIEWS.filter(view => asked.includes(`${view}-photo`));
+}
+
+/** Length, width, height and wheelbase: what "Key specs complete" asks for. */
+const KEY_SIZE_SPECS = ['length_in', 'width_in', 'height_in', 'wheelbase_in'];
+
 /**
  * What a curator audits a vehicle for: one yes/no question per entry, each
  * true or false of a vehicle. They share ONE facet (Curation) because the
@@ -62,6 +78,16 @@ export const CURATION_CHECKS = [
       has: (v) => !!v.image_url },
     { key: 'own-photo',     label: 'Own photo',
       has: (v) => !!ownValues(v).image_url },
+    // The Size chart's views. `size_photos` is what the vehicle draws, its own
+    // or its model line's (vehicleInheritance.js), as "Photo set" is.
+    ...SIZE_PHOTO_VIEWS.map(view => ({
+        key: `${view}-photo`, label: `${view[0].toUpperCase()}${view.slice(1)} photo`,
+        has: (v) => !!v.size_photos?.[view],
+    })),
+    // The four figures every size comparison stands on, through inheritance
+    // and the platform, as the table shows them.
+    { key: 'key-specs',     label: 'Key specs complete',
+      has: (v, ctx) => KEY_SIZE_SPECS.every(f => Number(ctx.specsOf(v)?.dimensions?.[f]) > 0) },
     { key: 'battery',       label: 'Battery size',
       has: (v) => v.socWindowKwh != null },
     { key: 'epa-range',     label: 'EPA range',
@@ -252,25 +278,33 @@ function facetMatches(facet, state, vehicle, ctx) {
         : state.in.some(v => values.includes(v));
 }
 
+// Spec fields are deliberately not searched: tried 2026-11-18, it matched too
+// much (owner). Facets and the quick-add's toggles narrow by data instead.
 const haystack = (v) => [v.name, v.make, v.manufacturer?.name, v.model, v.trim, v.year, ...(v.tags ?? []).map(t => t.name)]
     .filter(x => x != null && x !== '').join(' ').toLowerCase();
 
+const wordMatches = (text, year, word) => {
+    if (text.includes(word)) return true;
+    const span = yearSpan(year);
+    const y = Number(word);
+    return /^\d{4}$/.test(word) && !!span && y >= span[0] && y <= span[1];
+};
+
 /**
- * Whether a search matches a vehicle: anywhere in its name, make, model, trim,
- * year or tags — and a year inside a span, so "2023" finds a "2022-2024".
+ * Whether a search matches a vehicle. Each word is matched on its own, in any
+ * order, against name, make, model, trim, year and tags. A year inside a span
+ * counts, so "r1t 2023" finds a "2022-2024" R1T.
  */
-export function searchMatches(vehicle, needle) {
-    if (!needle) return true;
-    if (haystack(vehicle).includes(needle)) return true;
-    const year = Number.parseInt(needle, 10);
-    const span = /^(\d{4})\s*[-–]\s*(\d{4})$/.exec(String(vehicle.year ?? ''));
-    return /^\d{4}$/.test(needle) && !!span && year >= Number(span[1]) && year <= Number(span[2]);
+export function searchMatches(vehicle, query) {
+    const words = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const text = haystack(vehicle);
+    return words.every(w => wordMatches(text, vehicle.year, w));
 }
 
 /** Whether a vehicle passes every filter. */
 export function vehicleMatches(vehicle, filters, ctx, { skip = null } = {}) {
-    const needle = filters?.search?.trim().toLowerCase();
-    if (!searchMatches(vehicle, needle)) return false;
+    if (!searchMatches(vehicle, filters?.search)) return false;
     if (ctx.curator) {
         for (const c of DATA_CATEGORIES) {
             const range = countRange(filters, c.key);

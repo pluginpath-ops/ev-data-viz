@@ -31,7 +31,7 @@ import ZoomHint from './ZoomHint';
 import { useChartZoom } from '../hooks/useChartZoom';
 import {
     simulateRoadTrip, segmentsToChartPoints, segmentsToChartPointsChargeTime,
-    segmentsToChartPointsByTest,
+    segmentsToChartPointsByTest, segmentsToSocByDistance,
     formatTime, untimedSpans,
 } from '../utils/roadTripSimulation';
 import { useRunSelection } from '../hooks/useRunSelection';
@@ -42,6 +42,10 @@ import { chartTheme, chartFonts, applyChartDefaults, fade } from '../utils/chart
 import ChartInfoBubble from './ChartInfoBubble';
 import InfoIcon from './InfoIcon';
 import PlotFrame from './charts/PlotFrame';
+import PlaybackControl from './charts/PlaybackControl';
+import PlaybackStamp, { playbackStampText } from './charts/PlaybackStamp';
+import { formatElapsed } from '../utils/chartPlayback';
+import { useChartPlayback } from '../hooks/useChartPlayback';
 import { useChartPng } from '../hooks/useChartPng';
 import { wrapAxisLabel, laneLabelBudget } from '../utils/wrapCanvasText';
 import SpeedBadge from './charts/SpeedBadge';
@@ -61,6 +65,10 @@ import FeatureChartButton from './home/FeatureChartButton';
 import CopyPngButton from './charts/CopyPngButton';
 import CopyLinkButton from './charts/CopyLinkButton';
 import { loadRunPoints, runsByIdString } from '../utils/runPoints';
+import { gasTripLegs, gasCarName } from '../utils/costToDrive';
+import { DEFAULT_COST_TO_DRIVE } from '../constants/costToDrive';
+import RoadTripGasCar from './RoadTripGasCar';
+import { vehicleSetKey, colorPicksSetter, picksFor, NO_PICKS } from '../utils/colorPicks';
 
 Chart.register(ZoomPlugin);
 
@@ -85,7 +93,6 @@ const ZOOM_DRAG = {
 // ── Speed sweep constants ────────────────────────────────────────────────────
 const SPEED_SWEEP_MIN  = 45;   // mph
 const SPEED_SWEEP_MAX  = 100;  // mph
-const EMPTY_PICKS = {};      // stable identity for "no pairing colors set"
 const SPEED_SWEEP_STEP = 5;    // mph
 const SPEED_SWEEP_MPH  = Array.from(
     { length: Math.floor((SPEED_SWEEP_MAX - SPEED_SWEEP_MIN) / SPEED_SWEEP_STEP) + 1 },
@@ -94,7 +101,7 @@ const SPEED_SWEEP_MPH  = Array.from(
 
 // ── Leg-distance sweep constants (mi between charging stops) ─────────────────
 const LEG_SWEEP_MIN  = 60;   // miles between charges
-const LEG_SWEEP_MAX  = 260;  // miles between charges
+const LEG_SWEEP_MAX  = 500;  // miles between charges
 const LEG_SWEEP_STEP = 20;   // miles
 const LEG_SWEEP_MI   = Array.from(
     { length: Math.floor((LEG_SWEEP_MAX - LEG_SWEEP_MIN) / LEG_SWEEP_STEP) + 1 },
@@ -350,6 +357,9 @@ const SIM_MODES = [
 const X_AXES = [
     { value: 'totalTime', label: 'Total time' },
     { value: 'driveTime', label: 'Drive time' },
+    // SoC against distance: Y is the battery, overlaid or By test
+    // (SOC_Y_AXES). Played back over elapsed time.
+    { value: 'distance',  label: 'Distance' },
 ];
 
 /**
@@ -409,8 +419,18 @@ const TRIP_Y_AXES = [
 ];
 
 /**
+ * Y on the Distance X: the battery, overlaid or a lane per test. Stored as
+ * the timeline's own values — 'distance' (its default) stands for State of
+ * charge here — so switching X back never leaves a Y the timeline lacks.
+ */
+const SOC_Y_AXES = [
+    { value: 'distance', label: 'State of charge' },
+    { value: 'byTest',   label: 'By test' },
+];
+
+/**
  * Y over a sweep, from a trip's total minutes at a speed. The one formula for
- * the EV lines, the ICE line and the test spread. Average speed is the trip's
+ * the EV lines, the gas car's line and the test spread. Average speed is the trip's
  * distance over its whole time, stops included — the figure people compare
  * cars on — in the reader's units.
  */
@@ -428,21 +448,20 @@ const SWEEP_Y_TITLES = {
     chargeTime: 'Charge + Stop Time', avgSpeed: 'Average Speed (incl. stops)',
 };
 
-/** Compute ICE total trip time at a given travel speed (used for speed-sweep ICE line). */
-function calcIceTotalTimeAtSpeed(speedMph, totalDistanceMi, overheadMin) {
-    const ICE_DRIVE_INTERVAL_MIN = 180;
-    let t = 0, d = 0, iter = 0;
-    while (d < totalDistanceMi && iter < 100) {
-        iter++;
-        const rem = totalDistanceMi - d;
-        const driveMi = Math.min((speedMph * ICE_DRIVE_INTERVAL_MIN) / 60, rem);
-        t += (driveMi / speedMph) * 60;
-        d += driveMi;
-        if (d >= totalDistanceMi - 0.01) break;
-        t += overheadMin;
-    }
-    return t;
-}
+/**
+ * The gas car's trip at a travel speed: where it stops for fuel and how long it
+ * takes (utils/costToDrive.js `gasTripLegs`), on what this view holds for the
+ * car — its shared settings and, while the trip is corrected, the temperature
+ * it is corrected to. One call for the timeline, the table's gap, and each
+ * speed and stop plan of the sweeps and the optimizer, so they cannot disagree.
+ *
+ * Where Road Trip differs from Cost & Time (#555): its stops are the car's own
+ * fill-up minutes, never the EV `overhead`; it prices no fuel (time only,
+ * owner 2026-11-12); and the cold loss follows the correction target's
+ * temperature instead of a season, none when no correction is on.
+ */
+const gasTripAt = (gas, distanceMi, speedMph) =>
+    gasTripLegs(gas.settings, { distanceMi, speedMph, temperatureF: gas.temperatureF });
 
 // Efficiency derivation moved to utils/rangeSource.js, shared with Charge
 // Compare. The mi/kWh math is unchanged (measured energy preferred, SoC-delta
@@ -567,7 +586,11 @@ function RoutingOverridesPanel({ entries, labels, perRun, mode, global, units, d
 }
 
 // ── Chart.js plugin: charging badges + finish labels ─────────────────────────
-function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo) {
+// `shownBy()` is the latest trip minute to label: playback's clock while it
+// runs, else Infinity. The labels sit right of a line's end, so playback's clip
+// would cut them; this plugin goes after playback's in the list (drawn
+// unclipped) and holds each label until the clock reaches what it marks.
+function makeRoadTripPlugin(simResults, units, yAxis, gasTimeMin, gasByTestInfo, gasName, shownBy = () => Infinity) {
     // Read once per plugin build, like the palette above it: the plugin is
     // rebuilt whenever the chart is, so this follows a scale change without
     // re-measuring on every frame.
@@ -600,9 +623,9 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                 }
             });
 
-            // ICE gas stop regions
-            if (iceByTestInfo) {
-                const { laneIndex, gasStops } = iceByTestInfo;
+            // The gas car's fill-up regions
+            if (gasByTestInfo) {
+                const { laneIndex, gasStops } = gasByTestInfo;
                 const yTop    = chart.scales.y.getPixelForValue(laneIndex + 1);
                 const yBottom = chart.scales.y.getPixelForValue(laneIndex);
                 for (const stop of gasStops) {
@@ -617,23 +640,25 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
 
         afterDatasetsDraw(chart) {
             const ctx = chart.ctx;
+            // Half a minute of slack: plotted times are rounded to a tenth.
+            const reached = (min) => min <= shownBy() + 0.5;
 
-            // ── byTest mode: draw elapsed-time + vs-ICE callout at end of each run ──
+            // ── byTest mode: draw elapsed-time + vs-the-gas-car callout at end of each run ──
             if (yAxis === 'byTest') {
                 let simIdx = 0;
                 chart.data.datasets.forEach((ds, di) => {
-                    if (ds._isIce || ds._spread) return;
+                    if (ds._isGas || ds._spread) return;
                     const sim = simResults[simIdx++];
-                    if (!sim || !ds.data.length) return;
+                    if (!sim || !ds.data.length || !reached(sim.totalTimeMin)) return;
                     const meta   = chart.getDatasetMeta(di);
                     const lastPt = meta.data[meta.data.length - 1];
                     if (!lastPt) return;
 
                     const timeLabel = sim.completed === false ? 'did not finish' : formatTime(sim.totalTimeMin);
-                    const deltaMin  = (sim.completed !== false && iceTimeMin != null) ? sim.totalTimeMin - iceTimeMin : null;
+                    const deltaMin  = (sim.completed !== false && gasTimeMin != null) ? sim.totalTimeMin - gasTimeMin : null;
                     const absDelta  = deltaMin != null ? Math.abs(deltaMin) : null;
-                    const vsIce     = absDelta != null
-                        ? (deltaMin > 0 ? `+${formatTime(absDelta)} vs ICE` : `−${formatTime(absDelta)} vs ICE`)
+                    const vsGas     = absDelta != null
+                        ? (deltaMin > 0 ? `+${formatTime(absDelta)} vs ${gasName}` : `−${formatTime(absDelta)} vs ${gasName}`)
                         : null;
 
                     ctx.save();
@@ -648,11 +673,11 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                     ctx.fillStyle = ds.borderColor;
                     ctx.fillText(timeLabel, lastPt.x + 6, labelY);
 
-                    // vs ICE delta below, in amber (slower) or green (faster)
-                    if (vsIce) {
+                    // vs the gas car, below, in amber (slower) or green (faster)
+                    if (vsGas) {
                         ctx.font      = `${fonts.micro}px ${fonts.sans}`;
                         ctx.fillStyle = deltaMin > 0 ? chartTheme().caution : chartTheme().good;
-                        ctx.fillText(vsIce, lastPt.x + 6, labelY + 13);
+                        ctx.fillText(vsGas, lastPt.x + 6, labelY + 13);
                     }
 
                     // PROTOTYPE test spread: the finish range across the range tests.
@@ -660,17 +685,17 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                     if (f) {
                         ctx.font      = `${fonts.micro}px ${fonts.sans}`;
                         ctx.fillStyle = chartTheme().tick;
-                        ctx.fillText(`${f.n} tests: ${formatTime(f.lo)}–${formatTime(f.hi)}`, lastPt.x + 6, labelY + (vsIce ? 26 : 13));
+                        ctx.fillText(`${f.n} tests: ${formatTime(f.lo)}–${formatTime(f.hi)}`, lastPt.x + 6, labelY + (vsGas ? 26 : 13));
                     }
                     ctx.restore();
                 });
 
-                // ICE callout
-                if (iceByTestInfo) {
-                    const iceDsIdx = chart.data.datasets.findIndex(d => d._isIce);
-                    if (iceDsIdx >= 0) {
-                        const iceMeta = chart.getDatasetMeta(iceDsIdx);
-                        const lastPt  = iceMeta.data[iceMeta.data.length - 1];
+                // The gas car's own callout
+                if (gasByTestInfo && reached(gasByTestInfo.totalTimeMin)) {
+                    const gasDsIdx = chart.data.datasets.findIndex(d => d._isGas);
+                    if (gasDsIdx >= 0) {
+                        const gasMeta = chart.getDatasetMeta(gasDsIdx);
+                        const lastPt  = gasMeta.data[gasMeta.data.length - 1];
                         if (lastPt) {
                             const labelY = lastPt.y - 13;
                             ctx.save();
@@ -678,7 +703,7 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                             ctx.fillStyle    = chartTheme().tick;
                             ctx.textAlign    = 'left';
                             ctx.textBaseline = 'middle';
-                            ctx.fillText(`ICE — ${formatTime(iceByTestInfo.totalTimeMin)}`, lastPt.x + 6, labelY);
+                            ctx.fillText(`${gasName} — ${formatTime(gasByTestInfo.totalTimeMin)}`, lastPt.x + 6, labelY);
                             ctx.restore();
                         }
                     }
@@ -691,7 +716,7 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
             // ── Pass 1: charging segment badges (EV lines only) ───────────
             let simIdx = 0;
             chart.data.datasets.forEach((ds, di) => {
-                if (ds._isIce || ds._spread) return;
+                if (ds._isGas || ds._spread) return;
                 const sim = simResults[simIdx++];
                 if (!sim) return;
 
@@ -701,7 +726,7 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
 
                 let ptIdx = 0;
                 for (const seg of sim.segments) {
-                    if (seg.type === 'charge' && ptIdx + 1 < data.length) {
+                    if (seg.type === 'charge' && ptIdx + 1 < data.length && reached(seg.endTime)) {
                         const startPt  = data[ptIdx];
                         const endPt    = data[ptIdx + 1];
                         const segWidth = Math.abs(endPt.x - startPt.x);
@@ -740,7 +765,7 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                 }
             });
 
-            // ── Pass 2: collect all finish labels (EV + ICE) ─────────────
+            // ── Pass 2: collect all finish labels (EV + gas car) ─────────
             const finishLabels = [];
             let si = 0;
             chart.data.datasets.forEach((ds, di) => {
@@ -752,16 +777,16 @@ function makeRoadTripPlugin(simResults, units, yAxis, iceTimeMin, iceByTestInfo)
                 const lastPt = pts[pts.length - 1];
                 if (!lastPt) return;
 
-                if (ds._isIce) {
+                if (ds._isGas) {
                     const lastRaw = ds.data[ds.data.length - 1];
-                    if (lastRaw) finishLabels.push({
+                    if (lastRaw && reached(lastRaw.x)) finishLabels.push({
                         x: lastPt.x, y: lastPt.y,
-                        text: `ICE Reference — ${formatTime(lastRaw.x)}`,
+                        text: `${gasName} — ${formatTime(lastRaw.x)}`,
                         color: ds.borderColor,
                     });
                 } else {
                     const sim = simResults[si++];
-                    if (sim) finishLabels.push({
+                    if (sim && reached(sim.totalTimeMin)) finishLabels.push({
                         x: lastPt.x, y: lastPt.y,
                         text: sim.completed === false
                             ? `${ds.label} — did not finish`
@@ -861,6 +886,14 @@ export default function RoadTripView({
     correctionMode = 'none',
     correctionTarget = undefined,
     setChartConfig = null,
+    // chartConfig.colorPicks: the hand-set colors, held in App (utils/colorPicks.js).
+    colorPicks = null,
+    // The gas car the EVs are timed against: Cost & Time's settings, shared
+    // (#555) — the one `costToDrive` state in App, so a car picked in either
+    // tab is the car in the other, the pop-out and the chart link. Read-only
+    // here when no `onGasCarChange` comes (the pop-out, a Home panel).
+    gasCar = DEFAULT_COST_TO_DRIVE,
+    onGasCarChange = null,
 }) {
     const { units, testSessions } = useAppContext();
     const { isDark } = useTheme();
@@ -878,15 +911,15 @@ export default function RoadTripView({
     const readout   = useChartReadout();
     const chartRef  = useRef(null);
     const { zoomed, resetZoom, zoomOptions, plugin: zoomStatePlugin } = useChartZoom(chartRef);
+    // Playback on the Elapsed Time timeline, where X is the clock, and on
+    // Distance, where each point carries its time. Drive Time folds the stops
+    // away, and the sweeps are not trips.
+    const isDistanceX = roadTripConfig.xAxis === 'distance';
+    const playback = useChartPlayback({ clockFromX: !isDistanceX });
+    const playsBack = roadTripConfig.xAxis === 'totalTime' || isDistanceX;
 
     const [runDataCache, setRunDataCache] = useState({});
     const [loading, setLoading] = useState(false);
-    // Pair keys restored from the URL on first render (rt_r=70::12,71::13).
-    // Strings, not numbers: a pair key is 'rangeId::chargingId'.
-    const initialRunIds = useRef(
-        (new URLSearchParams(window.location.search).get('rt_r') || '')
-            .split(',').filter(Boolean)
-    ).current;
     // Axis limits, in chartConfig (#478) so the chart link, a Home panel and the
     // pop-out carry them. Stored as typed: in the unit the control's label names,
     // which for a time axis is HOURS (the plot is in minutes, so those go through
@@ -897,11 +930,13 @@ export default function RoadTripView({
     const roadTripLimits  = useAxisLimits('roadtrip');
     const optimizerLimits = useAxisLimits('optimizer');
     const { limits: axisLimits, setLimit: onAxisChange } = optimizer ? optimizerLimits : roadTripLimits;
-    // PROTOTYPE, local to this view: not in chartConfig, not in the URL.
-    const [showTestSpread, setShowTestSpread] = useState(false);
+    // PROTOTYPE. In roadTripConfig with the rest, so the link carries it.
+    const showTestSpread = roadTripConfig.testSpread ?? false;
+    const setShowTestSpread = on => setRoadTripConfig(prev => ({ ...prev, testSpread: on }));
     // Which plotted trip Trip Optimizer's map shows: one grid is one vehicle's.
-    // Local, like the spread: a pair key that names nothing falls back to the first.
-    const [mapKey, setMapKey] = useState(null);
+    // A pair key that names nothing falls back to the first.
+    const mapKey = roadTripConfig.mapKey ?? null;
+    const setMapKey = key => setRoadTripConfig(prev => ({ ...prev, mapKey: key }));
     const [sortCol, setSortCol] = useState(null);   // column key or null
     const [sortDir, setSortDir] = useState('asc');  // 'asc' | 'desc'
 
@@ -938,6 +973,21 @@ export default function RoadTripView({
         () => ({ mode: correctionMode, target: normalizeCorrectionTarget(correctionTarget) }),
         [correctionMode, correctionTarget],
     );
+
+    // The gas car, as this chart draws it: its four trip settings, its name, and
+    // the temperature to cut its mpg by (gasTripAt). The temperature is the
+    // correction target's, and only while a correction is on: the EVs are then
+    // corrected to it, so the gas car is cut by the same cold. With none, the
+    // EVs run as tested, each at its own temperature, and there is no one to
+    // cut the gas car by. Memoized on its fields, not the shared settings'
+    // identity, so a Cost & Time-only change does not rebuild the chart.
+    // Null when the reader picked None (`gasCompare`): no gas line, lane or column.
+    const { gasHwy, gasTank, gasFillAt, gasFillMin, gasCompare } = gasCar;
+    const gasName = gasCarName(gasCar);
+    const gasTemperatureF = correctionMode !== 'none' ? correction.target.temperatureF : null;
+    const gas = useMemo(
+        () => (gasCompare ? { settings: { gasHwy, gasTank, gasFillAt, gasFillMin }, temperatureF: gasTemperatureF, name: gasName } : null),
+        [gasCompare, gasHwy, gasTank, gasFillAt, gasFillMin, gasTemperatureF, gasName]);
 
     const pairStructure = useMemo(() => {
         const map = new Map();
@@ -1040,8 +1090,16 @@ export default function RoadTripView({
         return pick ? [pick.key] : [];
     }, [selectedVehicles]);
 
+    // The ticked rows, by pair key ('rangeId::chargingId'), held in
+    // roadTripConfig as Charge Stop holds its own: leaving the sub-tab, the
+    // link (rt_r), the pop-out and a featured comparison all keep them. Held
+    // here, a sub-tab switch re-bootstrapped one default row per vehicle.
     const { selected: selectedRunIds, toggle: toggleRunId, setSelected: setSelectedRunIds } = useRunSelection(
-        selectionRows, { initial: initialRunIds, shouldBootstrap: bootstrapOneRow }
+        selectionRows, {
+            value: roadTripConfig.selected ?? [],
+            onChange: keys => setRoadTripConfig(prev => ({ ...prev, selected: keys })),
+            shouldBootstrap: bootstrapOneRow,
+        }
     );
 
     // ── Resolve chart colors ─────────────────────────────────────────────────
@@ -1068,29 +1126,25 @@ export default function RoadTripView({
         () => selectedRunIds.map(k => parsePairKey(k).rangeRunId),
         [selectedRunIds]
     );
+    // Road Trip and Trip Optimizer are one view, but each keeps its own picks,
+    // as each did when they lived in the view.
+    const pickChart = optimizer ? 'optimizer' : 'roadtrip';
+    const pickSetKey = vehicleSetKey(selectedVehicleIds);
     const { colorMap, setColorOverride, setColorOverrides, isColorOverridden, handSetCount, handSetColorOf, clearHandSet } = useStickyChartColors(colorableRuns, {
         handSet,
         onHandSet: on => setChartConfig(prev => ({ ...prev, handSet: on })),
         palette,
-        resetKey: selectedVehicleIds.join(','),
+        resetKey: pickSetKey,
         vehicles: selectedVehicles,
         plottedIds,
+        chart: pickChart,
+        colorPicks,
+        setColorPicks: colorPicksSetter(setChartConfig),
     });
-
-    // A pairing's own color, set from the swatch on its row (#379). Colors above
-    // are keyed on the RANGE test, so without this an added pairing's swatch
-    // edited its parent's color. Keyed on the pair key and held here rather than
-    // in the sticky-color hook, which only knows run ids. Resets with the
-    // vehicle set, as the hook's picks do: a pick names a pairing that may not be
-    // on the next plot.
-    const vehicleSetKey = selectedVehicleIds.join(',');
-    const [pairPickState, setPairPickState] = useState({ key: vehicleSetKey, map: {} });
-    const pairPicks = pairPickState.key === vehicleSetKey ? pairPickState.map : EMPTY_PICKS;
-    const setPairPick = (pairKeyStr, color) => setPairPickState(prev => {
-        const map = { ...(prev.key === vehicleSetKey ? prev.map : {}) };
-        if (color) map[pairKeyStr] = color; else delete map[pairKeyStr];
-        return { key: vehicleSetKey, map };
-    });
+    // The picks in force, read straight from chartConfig for their stable
+    // identity: the hook's accessors are new each render, and allPairsInfo
+    // feeds every simulation and the chart's build effect (#456).
+    const picksInForce = handSet ? picksFor(colorPicks, pickChart, pickSetKey) : NO_PICKS;
 
     // ── Attach colors, now that colorMap knows what's actually selected ───────
     const allPairsInfo = useMemo(() => {
@@ -1110,11 +1164,16 @@ export default function RoadTripView({
             key: e.key, primaryId: e.rangeRun.id, baseColor: e.color,
         })));
         for (const entry of map.values()) {
-            entry.color = pairPicks[entry.key] ?? pairColors[entry.key] ?? entry.color;
+            // A pairing's own pick, set from the swatch on its row (#379), keyed
+            // on the pair key: colors above are keyed on the RANGE test, so the
+            // added pairing's swatch would otherwise edit its parent's color. It
+            // is a hand-set pick like any other — parked under a palette,
+            // counted in Hand-set (N), carried by the link.
+            entry.color = picksInForce[entry.key] ?? pairColors[entry.key] ?? entry.color;
         }
 
         return map;
-    }, [pairStructure, colorMap, pairPicks]);
+    }, [pairStructure, colorMap, picksInForce]);
 
     // What the selector's swatches should show: the range-keyed colors, plus the
     // drawn color of every pairing by its pair key.
@@ -1407,7 +1466,7 @@ export default function RoadTripView({
     // ── Build & render chart ──────────────────────────────────────────────────
     useEffect(() => {
         if (!canvasRef.current) return;
-        const { totalDistance, yAxis, xAxis, sweepYAxis, overhead, speed, mode } = roadTripConfig;
+        const { totalDistance, yAxis, xAxis, sweepYAxis, speed, mode } = roadTripConfig;
         const isSpeedMode      = xAxis === 'speed';
         const isTripDistMode   = xAxis === 'tripDist';
         const isSweepMode      = isSpeedMode || isTripDistMode;
@@ -1462,7 +1521,7 @@ export default function RoadTripView({
         const yTicks = isAvgSpeedY
             ? { color: tickColor, callback: val => `${val}` }
             : { stepSize: 30, callback: val => formatTime(val), color: tickColor };
-        // Times start half an hour under the ICE line, on the hour; a speed is left to Chart.js.
+        // Times start half an hour under the gas car's line, on the hour; a speed is left to Chart.js.
         const yFloor = data => (isAvgSpeedY ? undefined
             : Math.floor((Math.min(...data.map(d => d.y)) - 30) / 60) * 60);
         const dispSpeed = mph => (units === 'metric' ? Math.round(mph * MI_TO_KM) : mph);
@@ -1682,13 +1741,13 @@ export default function RoadTripView({
             speedDatasets.push(...spreadDatasets(validEntries, spreadSweep,
                 SPEED_SWEEP_MPH.map(mph => (units === 'metric' ? Math.round(mph * MI_TO_KM) : mph))));
 
-            // ICE reference line
-            const iceSpeedData = SPEED_SWEEP_MPH.map(mph => (
-                { x: dispSpeed(mph), y: yOf(calcIceTotalTimeAtSpeed(mph, totalDistance, overhead), mph) }));
-            const iceSpeedYMin = yFloor(iceSpeedData);
-            speedDatasets.unshift({
-                label: 'ICE Reference',
-                data: iceSpeedData,
+            // The gas car's line
+            const gasSpeedData = gas ? SPEED_SWEEP_MPH.map(mph => (
+                { x: dispSpeed(mph), y: yOf(gasTripAt(gas, totalDistance, mph).totalMin, mph) })) : null;
+            const gasSpeedYMin = gas ? yFloor(gasSpeedData) : undefined;
+            if (gas) speedDatasets.unshift({
+                label: gasName,
+                data: gasSpeedData,
                 borderColor: SERIES_NEUTRAL,
                 backgroundColor: 'transparent',
                 borderWidth: 1.5,
@@ -1696,7 +1755,7 @@ export default function RoadTripView({
                 tension: 0.3,
                 pointRadius: 2,
                 fill: false,
-                _isIce: true,
+                _isGas: true,
             });
 
             const speedReadout = sweepReadout({ xTitle: `Travel Speed (${sl})`, yTitle: speedYLabel, formatY });
@@ -1719,7 +1778,7 @@ export default function RoadTripView({
                             grid: { color: gridColor },
                         },
                         y: {
-                            min: yLimit(axisLimits.yMin) ?? iceSpeedYMin,
+                            min: yLimit(axisLimits.yMin) ?? gasSpeedYMin,
                             max: yLimit(axisLimits.yMax) ?? undefined,
                             title: { display: true, text: speedYLabel, font: { size: fonts.axis }, color: legendColor },
                             ticks: yTicks,
@@ -1752,7 +1811,6 @@ export default function RoadTripView({
             const stopXs = stopSweepFor(mode).xs;
             const toDisplay = v => (isChargeTimeSweep || units !== 'metric' ? v : Math.round(v * MI_TO_KM));
             const stopMinDisplay  = toDisplay(isChargeTimeSweep ? CHARGE_SWEEP_MIN  : LEG_SWEEP_MIN);
-            const stopMaxDisplay  = toDisplay(isChargeTimeSweep ? CHARGE_SWEEP_MAX  : LEG_SWEEP_MAX);
             const stopStepDisplay = toDisplay(isChargeTimeSweep ? CHARGE_SWEEP_STEP : LEG_SWEEP_STEP);
             const stopXTitle = isChargeTimeSweep ? 'Charge Minutes per Stop' : `${dl} Between Charges`;
 
@@ -1789,20 +1847,31 @@ export default function RoadTripView({
             }).filter(Boolean);
             distDatasets.push(...spreadDatasets(validEntries, spreadSweep, stopXs.map(toDisplay)));
 
-            // ICE reference line — ICE stops every 3 hrs whatever the EV's stops are.
-            // Held to the same speeds as the EVs: with best plan on, each EV
-            // point may drive anywhere in the legal range, so the ICE car drives
-            // the top of it — its stops do not lengthen with speed, so that is
-            // its best plan. At the trip speed instead it lost to an iX3 doing
-            // 80 while it did 70. Best plan off, everyone holds the trip speed.
-            const iceRange = bestPlanOn ? optimizerGrids?.find(Boolean)?.range : null;
-            const iceMph = iceRange ? OPT_SPEED_MPH[iceRange[1]] : speed;
-            const iceDistData = stopXs.map(x => (
-                { x: toDisplay(x), y: yOf(calcIceTotalTimeAtSpeed(iceMph, totalDistance, overhead), iceMph) }));
-            const iceDistYMin = yFloor(iceDistData);
-            distDatasets.unshift({
-                label: 'ICE Reference',
-                data: iceDistData,
+            // The sweep runs to the longest leg any pack could manage, but the
+            // axis stops one step past the last leg any plotted vehicle can
+            // finish, so smaller cars aren't squeezed into the left edge.
+            const sweepMaxDisplay = toDisplay(isChargeTimeSweep ? CHARGE_SWEEP_MAX : LEG_SWEEP_MAX);
+            const reachX = Math.max(0, ...distDatasets.flatMap(d => (
+                d._isGas || d._spread ? [] : d.data.filter(p => p.y != null).map(p => p.x))));
+            const stopMaxDisplay = reachX > 0 && !isChargeTimeSweep
+                ? Math.min(sweepMaxDisplay, reachX + stopStepDisplay) : sweepMaxDisplay;
+
+            // The gas car's line — it stops where its tank says, whatever the EV's
+            // stops are, so it is flat across the stop plans. Held to the same
+            // speeds as the EVs: with best plan on, each EV point may drive
+            // anywhere in the legal range, so the gas car drives the top of it —
+            // its stops fall at the same miles whatever the speed, so a faster
+            // car is only ever quicker, and that is its best plan. At the trip
+            // speed instead it lost to an iX3 doing 80 while it did 70. Best
+            // plan off, everyone holds the trip speed.
+            const gasRange = bestPlanOn ? optimizerGrids?.find(Boolean)?.range : null;
+            const gasMph = gasRange ? OPT_SPEED_MPH[gasRange[1]] : speed;
+            const gasDistData = gas ? stopXs.map(x => (
+                { x: toDisplay(x), y: yOf(gasTripAt(gas, totalDistance, gasMph).totalMin, gasMph) })) : null;
+            const gasDistYMin = gas ? yFloor(gasDistData) : undefined;
+            if (gas) distDatasets.unshift({
+                label: gasName,
+                data: gasDistData,
                 borderColor: SERIES_NEUTRAL,
                 backgroundColor: 'transparent',
                 borderWidth: 1.5,
@@ -1810,7 +1879,7 @@ export default function RoadTripView({
                 tension: 0.3,
                 pointRadius: 2,
                 fill: false,
-                _isIce: true,
+                _isGas: true,
             });
 
             const distReadout = sweepReadout({
@@ -1836,7 +1905,7 @@ export default function RoadTripView({
                             grid: { color: gridColor },
                         },
                         y: {
-                            min: yLimit(axisLimits.yMin) ?? iceDistYMin,
+                            min: yLimit(axisLimits.yMin) ?? gasDistYMin,
                             max: yLimit(axisLimits.yMax) ?? undefined,
                             title: { display: true, text: sweepLabel, font: { size: fonts.axis }, color: legendColor },
                             ticks: yTicks,
@@ -1860,23 +1929,170 @@ export default function RoadTripView({
             return () => { chartRef.current?.destroy(); chartRef.current = null; };
         }
 
+        // The By test Y: a lane per vehicle, and the gas car's after them, each
+        // its battery from empty to full. The timeline's and Distance's.
+        const gasLane = validEntries.length;
+        const lanes = validEntries.length + (gas ? 1 : 0);
+        const laneYScale = () => ({
+            reverse: false,
+            min: axisLimits.yMin ?? 0,
+            max: axisLimits.yMax ?? lanes, // one more for the gas car's lane, when there is one
+            title: { display: false },
+            ticks: {
+                stepSize: 0.5,
+                color: tickColor,
+                // Off: the callback already decides which ticks carry
+                // a label, and Chart.js sizes its skip spacing from the
+                // TALLEST label — a wrapped one would drop lane labels.
+                autoSkip: false,
+                // A function, not an arrow: `this` is the scale, which
+                // knows the canvas it is drawn on.
+                callback: function (val) {
+                    // Half-integer positions = lane centers → show label
+                    const frac = val - Math.floor(val);
+                    if (Math.abs(frac - 0.5) < 0.01) {
+                        const idx = Math.floor(val); // lane index
+                        const text = idx >= 0 && idx < validEntries.length
+                            ? entryLabel(validEntries[idx])
+                            : gas && idx === validEntries.length ? gasName : null;
+                        if (text != null) {
+                            // Wrapped to the width and lane height the chart has,
+                            // so the axis fits the wrapped label instead of one
+                            // long line being clipped or crowding the plot.
+                            const { maxWidth, maxLines } = laneLabelBudget({
+                                chartWidth: this.chart.width, chartHeight: this.chart.height,
+                                lanes, lineHeight: fonts.axis * 1.2,
+                            });
+                            return wrapAxisLabel(this.ctx, `${fonts.axis}px ${fonts.sans}`, text, maxWidth, maxLines);
+                        }
+                    }
+                    return ''; // suppress integer tick labels (lane boundaries shown as gridlines)
+                },
+            },
+            grid: {
+                color: (ctx) => {
+                    const v   = ctx.tick?.value;
+                    const frac = v != null ? (v - Math.floor(v)) : 0;
+                    return Math.abs(frac) < 0.01
+                        ? chartTheme().axis   // heavy — lane boundary (integer)
+                        : chartTheme().grid;  // light — lane center
+                },
+                lineWidth: (ctx) => {
+                    const v   = ctx.tick?.value;
+                    const frac = v != null ? (v - Math.floor(v)) : 0;
+                    return Math.abs(frac) < 0.01 ? 1.5 : 0.5;
+                },
+            },
+        });
+
+        // ── State of charge against distance ─────────────────────────────────
+        // Each vehicle's battery along the road, the gas car's tank beside
+        // them. A stop is a vertical run; its length in time is in the points'
+        // `t`, which playback reads. No test spread: the spread is a spread of
+        // finish times.
+        if (xAxis === 'distance') {
+            // By test puts each in its own lane: SoC 0–100% is lane to lane + 1.
+            const inLane = (pts, lane) => (isByTestMode ? pts.map(p => ({ ...p, y: lane + p.y / 100 })) : pts);
+            const socDatasets = validEntries.map((entry, i) => {
+                const sim = simResults[i];
+                if (!sim) return null;
+                return {
+                    label: entryLabel(entry),
+                    _fullLabel: entryLabelFull(entry),
+                    data: inLane(segmentsToSocByDistance(sim.segments, units, sim.curveByTime), i),
+                    _lane: i,
+                    borderColor: entry.color,
+                    backgroundColor: entry.color,
+                    borderWidth: 2.5,
+                    tension: 0,
+                    pointRadius: 0,
+                    fill: false,
+                    _simIndex: i,
+                };
+            }).filter(Boolean);
+            if (gas) {
+                const { legs, stopMin } = gasTripAt(gas, totalDistance, speed);
+                const pts = [];
+                let mi = 0, min = 0;
+                legs.forEach((leg, li) => {
+                    pts.push({ x: convDistance(mi, units), y: 100, t: min });
+                    mi += leg.driveMi; min += leg.driveMin;
+                    pts.push({ x: convDistance(mi, units), y: Math.round(leg.fuelLeft * 1000) / 10, t: min });
+                    if (li < legs.length - 1) min += stopMin;
+                });
+                socDatasets.unshift({
+                    label: gasName, data: inLane(pts, gasLane), _lane: gasLane, borderColor: SERIES_NEUTRAL, backgroundColor: SERIES_NEUTRAL,
+                    borderWidth: 1.5, borderDash: [6, 4], tension: 0, pointRadius: 0, fill: false, order: 1, _isGas: true,
+                });
+            }
+            const socReadout = {
+                title: (x) => `Distance: ${readoutNumber(x)} ${dl}`,
+                subtitle: gas ? `State of charge (%) · ${gasName}: fuel tank (%)` : 'State of charge (%)',
+                describe(row, { nearest }) {
+                    const ds = socDatasets[row.datasetIndex];
+                    const sim = ds._simIndex != null ? simResults[ds._simIndex] : null;
+                    const t = ds.data[row.dataIndex]?.t;
+                    const seg = sim && t != null ? segmentAtTime(sim.segments, t, false) : null;
+                    return {
+                        name: ds._fullLabel ?? ds.label,
+                        value: `${Math.round(isByTestMode ? (row.y - ds._lane) * 100 : row.y)}%`,
+                        companion: t != null ? `at ${formatTime(t)}` : null,
+                        detail: nearest && seg ? segmentLines(seg, sim, units, dl) : [],
+                    };
+                },
+            };
+            chartRef.current = new Chart(canvasRef.current, {
+                type: 'line',
+                data: { datasets: socDatasets },
+                plugins: [playback.plugins.open, zoomStatePlugin, readout.plugin(socReadout), playback.plugins.close],
+                options: {
+                    animation: false,
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'nearest', axis: 'xy', intersect: false },
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            min: axisLimits.xMin ?? 0,
+                            max: axisLimits.xMax ?? totalDistDisplay,
+                            title: { display: true, text: `Distance Traveled (${dl})`, font: { size: fonts.axis }, color: legendColor },
+                            ticks: { color: tickColor },
+                            grid: { color: gridColor },
+                        },
+                        y: isByTestMode ? laneYScale() : {
+                            min: axisLimits.yMin ?? 0,
+                            max: axisLimits.yMax ?? 100,
+                            title: { display: true, text: 'State of Charge (%)', font: { size: fonts.axis }, color: legendColor },
+                            ticks: { color: tickColor },
+                            grid: { color: gridColor },
+                        },
+                    },
+                    plugins: {
+                        legend: { display: true, position: 'top', labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 40, color: legendColor } },
+                        tooltip: { enabled: false },
+                        zoom: { zoom: { drag: ZOOM_DRAG, mode: 'xy', ...zoomOptions } },
+                    },
+                },
+            });
+            return () => { chartRef.current?.destroy(); chartRef.current = null; };
+        }
+
         // ── Timeline chart (total time or drive-time X) ──────────────────────
         const datasets = validEntries.map((entry, i) => {
             const sim = simResults[i];
             if (!sim) return null;
 
             const points = isByTestMode
-                ? segmentsToChartPointsByTest(sim.segments, i)
+                ? segmentsToChartPointsByTest(sim.segments, i, sim.curveByTime)
                 : isChargeTimeMode
                     ? segmentsToChartPointsChargeTime(sim.segments, isDriveTimeXAxis)
                     : segmentsToChartPoints(sim.segments, units, isDriveTimeXAxis);
 
-            // Mark charge-start points with larger radius
-            const pointRadii = [];
-            for (const seg of sim.segments) {
-                pointRadii.push(seg.type === 'charge' ? 4 : 0);
-                pointRadii.push(0);
-            }
+            // Mark charge-start points with larger radius. By test draws each
+            // stop along its curve, so its points carry the mark themselves.
+            const pointRadii = isByTestMode
+                ? points.map(p => (p.stop ? 4 : 0))
+                : sim.segments.flatMap(seg => [seg.type === 'charge' ? 4 : 0, 0]);
 
             return {
                 _spreadFinish: spreadTimeline?.[i]?.finish,
@@ -1899,67 +2115,67 @@ export default function RoadTripView({
             ? laneSpreadDatasets(validEntries, spreadTimeline)
             : spreadDatasets(validEntries, spreadTimeline, null, { tension: 0 })));
 
-        // ── ICE reference line ───────────────────────────────────────────
-        const ICE_DRIVE_INTERVAL_MIN = 180; // 3 hours between stops
-        const ICE_STOP_MIN  = overhead;     // same overhead tax as EV stops
-        const ICE_MIN_SOC   = 35;           // % "fuel level" at end of a 3h drive
-        const iceLane       = validEntries.length; // byTest lane index for ICE
+        // ── The gas car's line ───────────────────────────────────────────
+        // It drives its tank down to the fill-up level, stops for the fill-up's
+        // own minutes (not the EVs' stop time), and goes on (gasTripAt). In the
+        // By test lane the line is its fuel gauge: full after each stop, down to
+        // the fill-up level at the next, and to what is left at the finish.
+        // No gas car (None): no legs, so no line, lane or fill-up boxes.
+        const gasTrip = gas ? gasTripAt(gas, roadTripConfig.totalDistance, roadTripConfig.speed) : { legs: [], stopMin: 0 };
 
-        const icePoints       = [];  // distance / chargeTime mode
-        const iceByTestPoints = [];  // byTest mode (SoC lane)
-        const iceGasStopSegs  = [];  // gas stop intervals for byTest green boxes
-        let iceTime = 0, iceDist = 0, iceCumStop = 0, iceCumDrive = 0, iceIter = 0;
+        const gasPoints       = [];  // distance / chargeTime mode
+        const gasByTestPoints = [];  // byTest mode (fuel lane)
+        const gasStopSegs     = [];  // fill-up intervals for byTest green boxes
+        let gasTime = 0, gasDist = 0, gasCumStop = 0, gasCumDrive = 0;
 
-        while (iceDist < roadTripConfig.totalDistance && iceIter < 100) {
-            iceIter++;
-            const remainingMi = roadTripConfig.totalDistance - iceDist;
-            const maxDriveMi  = (roadTripConfig.speed * ICE_DRIVE_INTERVAL_MIN) / 60;
-            const driveMi     = Math.min(maxDriveMi, remainingMi);
-            const driveMin    = (driveMi / roadTripConfig.speed) * 60;
+        gasTrip.legs.forEach((leg, li) => {
+            const { driveMi, driveMin, fuelLeft } = leg;
 
             // X values: drive time or total time
-            const xDS = isDriveTimeXAxis ? Math.round(iceCumDrive)            : Math.round(iceTime);
-            const xDE = isDriveTimeXAxis ? Math.round(iceCumDrive + driveMin) : Math.round(iceTime + driveMin);
+            const xDS = isDriveTimeXAxis ? Math.round(gasCumDrive)            : Math.round(gasTime);
+            const xDE = isDriveTimeXAxis ? Math.round(gasCumDrive + driveMin) : Math.round(gasTime + driveMin);
             if (isChargeTimeMode) {
-                icePoints.push({ x: xDS, y: Math.round(iceCumStop) });
-                icePoints.push({ x: xDE, y: Math.round(iceCumStop) });
+                gasPoints.push({ x: xDS, y: Math.round(gasCumStop) });
+                gasPoints.push({ x: xDE, y: Math.round(gasCumStop) });
             } else {
-                icePoints.push({ x: xDS, y: convDistance(iceDist,           units) });
-                icePoints.push({ x: xDE, y: convDistance(iceDist + driveMi, units) });
+                gasPoints.push({ x: xDS, y: convDistance(gasDist,           units) });
+                gasPoints.push({ x: xDE, y: convDistance(gasDist + driveMi, units) });
             }
             // byTest always uses total time on X
-            iceByTestPoints.push({ x: Math.round(iceTime),            y: iceLane + 1.0            });
-            iceByTestPoints.push({ x: Math.round(iceTime + driveMin), y: iceLane + ICE_MIN_SOC / 100 });
+            gasByTestPoints.push({ x: Math.round(gasTime),            y: gasLane + 1.0      });
+            gasByTestPoints.push({ x: Math.round(gasTime + driveMin), y: gasLane + fuelLeft });
 
-            iceTime      += driveMin;
-            iceCumDrive  += driveMin;
-            iceDist      += driveMi;
-            if (iceDist >= roadTripConfig.totalDistance - 0.01) break;
+            gasTime      += driveMin;
+            gasCumDrive  += driveMin;
+            gasDist      += driveMi;
+            if (li === gasTrip.legs.length - 1) return;
 
             // X values for stop: drive time stays flat; only total time advances
-            const xSS = isDriveTimeXAxis ? Math.round(iceCumDrive) : Math.round(iceTime);
-            const xSE = isDriveTimeXAxis ? Math.round(iceCumDrive) : Math.round(iceTime + ICE_STOP_MIN);
+            const xSS = isDriveTimeXAxis ? Math.round(gasCumDrive) : Math.round(gasTime);
+            const xSE = isDriveTimeXAxis ? Math.round(gasCumDrive) : Math.round(gasTime + gasTrip.stopMin);
             if (isChargeTimeMode) {
-                icePoints.push({ x: xSS, y: Math.round(iceCumStop) });
-                icePoints.push({ x: xSE, y: Math.round(iceCumStop + ICE_STOP_MIN) });
+                gasPoints.push({ x: xSS, y: Math.round(gasCumStop) });
+                gasPoints.push({ x: xSE, y: Math.round(gasCumStop + gasTrip.stopMin) });
             } else {
-                icePoints.push({ x: xSS, y: convDistance(iceDist, units) });
-                icePoints.push({ x: xSE, y: convDistance(iceDist, units) });
+                gasPoints.push({ x: xSS, y: convDistance(gasDist, units) });
+                gasPoints.push({ x: xSE, y: convDistance(gasDist, units) });
             }
             // byTest always uses total time on X
-            iceGasStopSegs.push({ startTime: iceTime, endTime: iceTime + ICE_STOP_MIN });
-            iceByTestPoints.push({ x: Math.round(iceTime),                y: iceLane + ICE_MIN_SOC / 100 });
-            iceByTestPoints.push({ x: Math.round(iceTime + ICE_STOP_MIN), y: iceLane + 1.0              });
+            gasStopSegs.push({ startTime: gasTime, endTime: gasTime + gasTrip.stopMin });
+            gasByTestPoints.push({ x: Math.round(gasTime),                   y: gasLane + fuelLeft });
+            gasByTestPoints.push({ x: Math.round(gasTime + gasTrip.stopMin), y: gasLane + 1.0      });
 
-            iceTime    += ICE_STOP_MIN;
-            iceCumStop += ICE_STOP_MIN;
-            // iceCumDrive does NOT advance during ICE stops
-        }
+            gasTime    += gasTrip.stopMin;
+            gasCumStop += gasTrip.stopMin;
+            // gasCumDrive does NOT advance during gas stops
+        });
 
-        if (isByTestMode) {
+        if (!gas) {
+            // None: nothing to draw.
+        } else if (isByTestMode) {
             datasets.push({
-                label: 'ICE Reference',
-                data: iceByTestPoints,
+                label: gasName,
+                data: gasByTestPoints,
                 borderColor: SERIES_NEUTRAL,
                 backgroundColor: 'transparent',
                 borderWidth: 1.5,
@@ -1967,13 +2183,13 @@ export default function RoadTripView({
                 tension: 0,
                 pointRadius: 0,
                 fill: false,
-                _isIce: true,
-                _lane: iceLane,
+                _isGas: true,
+                _lane: gasLane,
             });
         } else {
             datasets.unshift({
-                label: 'ICE Reference',
-                data: icePoints,
+                label: gasName,
+                data: gasPoints,
                 borderColor: SERIES_NEUTRAL,
                 backgroundColor: 'transparent',
                 borderWidth: 1.5,
@@ -1982,17 +2198,17 @@ export default function RoadTripView({
                 pointRadius: 0,
                 fill: false,
                 order: 1,
-                _isIce: true,
+                _isGas: true,
             });
         }
 
         const validSims = simResults.filter(Boolean);
-        const maxTime = Math.max(...validSims.map(s => s.totalTimeMin), iceTime, 60);
+        const maxTime = Math.max(...validSims.map(s => s.totalTimeMin), gasTime, 60);
         const maxChargeTime = isChargeTimeMode
             ? Math.max(...validSims.map(s =>
                 s.segments.filter(seg => seg.type === 'charge')
                           .reduce((sum, seg) => sum + (seg.endTime - seg.startTime), 0)
-              ), iceCumStop, 30)
+              ), gasCumStop, 30)
             : 0;
 
         // In drive-time X mode, the max X is the total pure driving time
@@ -2000,7 +2216,7 @@ export default function RoadTripView({
             ? Math.max(...validSims.map(s =>
                 s.segments.filter(seg => seg.type === 'drive')
                           .reduce((sum, seg) => sum + (seg.endTime - seg.startTime), 0)
-              ), iceCumDrive, 60)
+              ), gasCumDrive, 60)
             : 0;
 
         const autoXMax = isDriveTimeXAxis ? maxDriveTime * 1.15 : maxTime * 1.15;
@@ -2065,57 +2281,7 @@ export default function RoadTripView({
                         },
                         grid: { color: gridColor },
                     },
-                    y: isByTestMode ? {
-                        reverse: false,
-                        min: axisLimits.yMin ?? 0,
-                        max: axisLimits.yMax ?? (validEntries.length + 1), // +1 for ICE lane
-                        title: { display: false },
-                        ticks: {
-                            stepSize: 0.5,
-                            color: tickColor,
-                            // Off: the callback already decides which ticks carry
-                            // a label, and Chart.js sizes its skip spacing from the
-                            // TALLEST label — a wrapped one would drop lane labels.
-                            autoSkip: false,
-                            // A function, not an arrow: `this` is the scale, which
-                            // knows the canvas it is drawn on.
-                            callback: function (val) {
-                                // Half-integer positions = lane centers → show label
-                                const frac = val - Math.floor(val);
-                                if (Math.abs(frac - 0.5) < 0.01) {
-                                    const idx = Math.floor(val); // lane index
-                                    const text = idx >= 0 && idx < validEntries.length
-                                        ? entryLabel(validEntries[idx])
-                                        : idx === validEntries.length ? 'ICE Reference' : null;
-                                    if (text != null) {
-                                        // Wrapped to the width and lane height the chart has,
-                                        // so the axis fits the wrapped label instead of one
-                                        // long line being clipped or crowding the plot.
-                                        const { maxWidth, maxLines } = laneLabelBudget({
-                                            chartWidth: this.chart.width, chartHeight: this.chart.height,
-                                            lanes: validEntries.length + 1, lineHeight: fonts.axis * 1.2,
-                                        });
-                                        return wrapAxisLabel(this.ctx, `${fonts.axis}px ${fonts.sans}`, text, maxWidth, maxLines);
-                                    }
-                                }
-                                return ''; // suppress integer tick labels (lane boundaries shown as gridlines)
-                            },
-                        },
-                        grid: {
-                            color: (ctx) => {
-                                const v   = ctx.tick?.value;
-                                const frac = v != null ? (v - Math.floor(v)) : 0;
-                                return Math.abs(frac) < 0.01
-                                    ? chartTheme().axis   // heavy — lane boundary (integer)
-                                    : chartTheme().grid;  // light — lane center
-                            },
-                            lineWidth: (ctx) => {
-                                const v   = ctx.tick?.value;
-                                const frac = v != null ? (v - Math.floor(v)) : 0;
-                                return Math.abs(frac) < 0.01 ? 1.5 : 0.5;
-                            },
-                        },
-                    } : isChargeTimeMode ? {
+                    y: isByTestMode ? laneYScale() : isChargeTimeMode ? {
                         reverse: true,
                         title: { display: true, text: 'Cumulative Charge Time (min)', font: { size: fonts.axis }, color: legendColor },
                         min: axisLimits.yMin ?? 0,
@@ -2149,10 +2315,12 @@ export default function RoadTripView({
                     },
                 },
             },
-            plugins: [zoomStatePlugin, readout.plugin(timelineReadout), makeRoadTripPlugin(simResults.map((s, i) => {
+            plugins: [playback.plugins.open, zoomStatePlugin, readout.plugin(timelineReadout), playback.plugins.close, makeRoadTripPlugin(simResults.map((s, i) => {
                 return datasets.find(d => d._simIndex === i) ? s : null;
-            }).filter(Boolean), units, yAxis, iceTime,
-                isByTestMode ? { laneIndex: iceLane, gasStops: iceGasStopSegs, totalTimeMin: iceTime } : null,
+            }).filter(Boolean), units, yAxis, gas ? gasTime : null,
+                isByTestMode && gas ? { laneIndex: gasLane, gasStops: gasStopSegs, totalTimeMin: gasTime } : null,
+                gasName,
+                () => (playback.stateRef.current.active ? playback.stateRef.current.now : Infinity),
             )],
         });
 
@@ -2160,7 +2328,7 @@ export default function RoadTripView({
             chartRef.current?.destroy();
             chartRef.current = null;
         };
-    }, [simResults, speedSweepResults, stopSweepResults, optimizerGrids, spreadSweep, spreadTimeline, validEntries, units, roadTripConfig.totalDistance, roadTripConfig.yAxis, roadTripConfig.xAxis, roadTripConfig.sweepYAxis, roadTripConfig.speed, roadTripConfig.overhead, roadTripConfig.mode, roadTripConfig.bestPlan, roadTripConfig.chargeTime, roadTripConfig.legDistance, optimizer, mapKey, axisLimits, isDark]);
+    }, [simResults, speedSweepResults, stopSweepResults, optimizerGrids, spreadSweep, spreadTimeline, validEntries, units, roadTripConfig.totalDistance, roadTripConfig.yAxis, roadTripConfig.xAxis, roadTripConfig.sweepYAxis, roadTripConfig.speed, roadTripConfig.overhead, roadTripConfig.mode, roadTripConfig.bestPlan, roadTripConfig.chargeTime, roadTripConfig.legDistance, optimizer, mapKey, axisLimits, isDark, gas, gasName]);
 
     // ── Config update helper ─────────────────────────────────────────────────
     const setField = (key, value) => setRoadTripConfig(prev => ({ ...prev, [key]: value }));
@@ -2202,21 +2370,10 @@ export default function RoadTripView({
         entryResults => entryResults?.some(sim => isSimUnrealistic(sim))
     ) ?? false;
 
-    // ICE reference total time (for "vs ICE" column)
-    const iceRefTimeMin = useMemo(() => {
-        const ICE_DRIVE_INTERVAL_MIN = 180;
-        let t = 0, d = 0, iter = 0;
-        while (d < totalDistance && iter < 100) {
-            iter++;
-            const rem = totalDistance - d;
-            const driveMi = Math.min((speed * ICE_DRIVE_INTERVAL_MIN) / 60, rem);
-            t += (driveMi / speed) * 60;
-            d += driveMi;
-            if (d >= totalDistance - 0.01) break;
-            t += overhead;
-        }
-        return t;
-    }, [totalDistance, speed, overhead]);
+    // The gas car's total time at the trip speed, for the table's gap to it.
+    const gasRefTimeMin = useMemo(
+        () => (gas ? gasTripAt(gas, totalDistance, speed).totalMin : null),
+        [gas, totalDistance, speed]);
 
     // Display values in current units
     // The Sim dropdown's value is the PRODUCT of two config flags, so it is
@@ -2232,8 +2389,8 @@ export default function RoadTripView({
     // list would offer options that silently do nothing on half the x-axes,
     // which is what four separate button groups were quietly doing.
     const yAxisOptions = useMemo(
-        () => (isSweepMode ? SWEEP_Y_AXES : TRIP_Y_AXES),
-        [isSweepMode],
+        () => (isSweepMode ? SWEEP_Y_AXES : isDistanceX ? SOC_Y_AXES : TRIP_Y_AXES),
+        [isSweepMode, isDistanceX],
     );
 
     // ── The frame's caption, and its export ─────────────────────────────────
@@ -2255,6 +2412,9 @@ export default function RoadTripView({
         if (!bestPlan || !isSweepMode) return title;
         return `${title}, ${isSpeedMode ? 'fastest stop plan at each speed' : 'best speed in your range at each stop plan'}`;
     }, [isSpeedMode, isTripDistMode, isSweepMode, isMapMode, mode, bestPlan, sweepYAxis, validEntries, mapKey, seriesLabels, vehicleNames]);
+
+    // The playback clock in the title: how long into the trip.
+    const stampText = (now) => `after ${formatElapsed(now)}`;
 
     const plotSubtitle = useMemo(() => {
         const runs = validEntries.length;
@@ -2290,6 +2450,7 @@ export default function RoadTripView({
 
     const { copyPng, copyPngBeside, copiedBeside, copied: imageCopied, preview, dismissPreview } =
         useChartPng(chartRef, { title: plotTitle, subtitle: plotSubtitle, sources: sourceLine.text,
+            stamp: () => playbackStampText(playback, stampText),
             signature: String(validEntries.length) });
 
     const dispLeg          = units === 'metric' ? Math.round(legDistance * MI_TO_KM) : legDistance;
@@ -2392,7 +2553,7 @@ export default function RoadTripView({
                                     <span className="axis-row-key">Y</span>
                                     <select
                                         className="form-input"
-                                        value={isSweepMode ? sweepYAxis : yAxis}
+                                        value={isSweepMode ? sweepYAxis : isDistanceX && yAxis !== 'byTest' ? 'distance' : yAxis}
                                         onChange={e => setField(isSweepMode ? 'sweepYAxis' : 'yAxis', e.target.value)}
                                     >
                                         {yAxisOptions.map(o => (
@@ -2467,7 +2628,8 @@ export default function RoadTripView({
                                 <span className="scenario-unit">{dl}</span>
                             </label>
                             {!optimizer && planRows}
-                            <label className="scenario-row">
+                            <label className="scenario-row"
+                                title="The extra minutes off the route for each charging stop. A gas stop has none: its fill-up minutes, set under Gas comparison vehicle, are already its whole time off the route.">
                                 <span className="scenario-key">Stop</span>
                                 <NumberInput className="form-input" min={0}
                                     value={overhead}
@@ -2533,6 +2695,13 @@ export default function RoadTripView({
                         </div>
                     </div>
 
+                    {/* ── YOUR GAS CAR ──
+                      * The car the EVs are timed against: Cost & Time's, over
+                      * the same shared settings (#555). Time only, so it has
+                      * no price and no city mpg here. Absent where nothing can
+                      * change it (the pop-out is a presentation, no sidebar). */}
+                    {onGasCarChange && <RoadTripGasCar settings={gasCar} onChange={onGasCarChange} />}
+
                     {/* ── DISPLAY ──
                       * Towing joins the checkboxes rather than being a lone
                       * accent-filled button in a "Mode" group of one: it is a
@@ -2586,7 +2755,7 @@ export default function RoadTripView({
                             onToggleRun={toggleRunId}
                             onUpdateRunColor={(_vehicleId, runId, color) =>
                                 // An added pairing's swatch hands over its pair key.
-                                (String(runId).includes('::') ? setPairPick : setColorOverride)(runId, color)}
+                                setColorOverride(runId, color)}
                             colorSeries={seriesRowsOf(runEntries.map(e => e.rangeRun), selectedVehicles, isColorOverridden)}
                             onUpdateRunColors={setColorOverrides}
                             colorMap={selectorColorMap}
@@ -2705,6 +2874,7 @@ export default function RoadTripView({
                 <PlotFrame
                     title={plotTitle}
                     subtitle={plotSubtitle}
+                    stamp={<PlaybackStamp playback={playback} text={stampText} />}
                     sourceLine={sourceLine}
                     preview={preview}
                     onDismissPreview={dismissPreview}
@@ -2712,7 +2882,7 @@ export default function RoadTripView({
                         <>
                             {setChartConfig && <SeriesPaletteSelect palette={palette} handSet={handSet} handSetCount={handSetCount} setChartConfig={setChartConfig} />}
                             <FeatureChartButton />
-                            <CopyLinkButton withExtra={p => { if (selectedRunIds.length) p.set('rt_r', selectedRunIds.join(',')); else p.delete('rt_r'); }}
+                            <CopyLinkButton
                                 title="Copy a short link to this Road Trip chart" />
                             <CopyPngButton readout={readout} onCopy={copyPng} onCopyBeside={copyPngBeside} copied={imageCopied} copiedBeside={copiedBeside} />
                         </>
@@ -2740,7 +2910,7 @@ export default function RoadTripView({
                         <canvas ref={canvasRef} />
                         {readout.overlay}
                     </div>
-                    {(spreadSweep || spreadTimeline) && (
+                    {(spreadSweep || spreadTimeline) && !isDistanceX && (
                         <p className="text-note text-center mt-1">
                             {yAxis === 'byTest'
                                 ? 'Faint traces: the trip from each of the vehicle\u2019s range tests; the finish range is printed at the end of the lane'
@@ -2771,6 +2941,11 @@ export default function RoadTripView({
                 </PlotFrame>
             )}
 
+            {playsBack && !loading && simResults.some(Boolean) && (
+                <PlaybackControl playback={playback} chartRef={chartRef}
+                    minSpeed={100} maxSpeed={10000} defaultSpeed={1000} />
+            )}
+
             {!presentationMode && !loading && validEntries.length > 0 && (
                 <ZoomHint onReset={resetZoom} />
             )}
@@ -2786,7 +2961,7 @@ export default function RoadTripView({
                     zoomed={zoomed} onResetZoom={resetZoom}
                     xAxisLabel={isSpeedMode || isMapMode ? `X-Axis Scale (${sl})`
                         : isTripDistMode ? `X-Axis Scale (${mode === 'time' ? 'min' : dl})`
-                            : 'X-Axis Scale (hrs)'}
+                            : isDistanceX ? `X-Axis Scale (${dl})` : 'X-Axis Scale (hrs)'}
                     yAxisLabel={isMapMode ? `Y-Axis Scale (${mode === 'time' ? 'min' : dl})`
                         : isSweepMode ? `Y-Axis Scale (${sweepYAxis === 'avgSpeed' ? sl : 'hrs'})` : 'Left Axis Scale'}
                 />
@@ -2848,8 +3023,8 @@ export default function RoadTripView({
                                     // Consumption up (+) or down (−) from the test to the trip: the travel
                                     // speed, and whatever else the correction moved.
                                     const adjPct = Math.round((1 / sim.priced.factor - 1) * 100);
-                                    const vsIce = sim.totalTimeMin - iceRefTimeMin;
-                                    return { entry, sim, avgChargeTime, speedDiff, adjPct, vsIce };
+                                    const vsGas = sim.totalTimeMin - gasRefTimeMin;
+                                    return { entry, sim, avgChargeTime, speedDiff, adjPct, vsGas };
                                 })
                                 .filter(Boolean);
 
@@ -2868,7 +3043,7 @@ export default function RoadTripView({
                                         case 'efficiency': av = a.entry.miPerKwh;       bv = b.entry.miPerKwh;       break;
                                         case 'corrEff':    av = a.sim.miPerKwh;          bv = b.sim.miPerKwh;          break;
                                         case 'speedAdj':   av = a.adjPct;               bv = b.adjPct;               break;
-                                        case 'vsIce':      av = a.vsIce;                bv = b.vsIce;                break;
+                                        case 'vsGas':      av = a.vsGas;                bv = b.vsGas;                break;
                                         default: return 0;
                                     }
                                     return dir * (av - bv);
@@ -2886,11 +3061,11 @@ export default function RoadTripView({
                                     <SortTh col="efficiency">Efficiency</SortTh>
                                     <SortTh col="corrEff">Corrected Eff</SortTh>
                                     <SortTh col="speedAdj">Adjustment</SortTh>
-                                    <SortTh col="vsIce">vs ICE</SortTh>
+                                    {gas && <SortTh col="vsGas">vs {gasName}</SortTh>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--color-border)]">
-                                {rows.map(({ entry, sim, avgChargeTime, speedDiff, adjPct, vsIce }) => {
+                                {rows.map(({ entry, sim, avgChargeTime, speedDiff, adjPct, vsGas }) => {
 
                                     return (
                                         <tr key={entry.key}>
@@ -2945,17 +3120,17 @@ export default function RoadTripView({
                                                     </span>
                                                 )}
                                             </td>
-                                            <td className="px-3 py-2 font-medium">
+                                            {gas && <td className="px-3 py-2 font-medium">
                                                 {sim.completed === false ? <span className="text-meta">—</span> : (() => {
-                                                    const absDelta = Math.abs(vsIce);
+                                                    const absDelta = Math.abs(vsGas);
                                                     const h = Math.floor(absDelta / 60);
                                                     const m = Math.round(absDelta % 60);
                                                     const label = h > 0 ? `${h}h ${m}m` : `${m}m`;
-                                                    return vsIce > 0
+                                                    return vsGas > 0
                                                         ? <span className="status-text is-warning">+{label}</span>
                                                         : <span className="status-text is-good">−{label}</span>;
                                                 })()}
-                                            </td>
+                                            </td>}
                                         </tr>
                                     );
                                 })}
