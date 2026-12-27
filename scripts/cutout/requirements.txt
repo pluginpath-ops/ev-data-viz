@@ -1,0 +1,4 @@
+pillow
+numpy
+pyobjc-framework-Vision
+pyobjc-framework-Quartz

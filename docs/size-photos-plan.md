@@ -127,7 +127,7 @@ A **Size photos** section in the vehicle edit form, under Photo, with a Side
 and a Front slot. Contributors and admins; read-only (with "from <vehicle>")
 when inherited, like the card photo.
 
-1. **Choose a file.** A PNG with transparency goes straight on. Otherwise the
+1. **Choose a file.** A PNG with transparency goes straight on. Curators prepare one with [the cutout pipeline](cutout-pipeline.md). Otherwise the
    slot offers **Remove plain background**: flood fill from the border, with a
    tolerance slider, previewed on a checkerboard. A busy background is refused
    with a pointer to cutting it out elsewhere.
