@@ -144,15 +144,16 @@ with how many vehicles and tests stand behind every figure.
 npm run correction-check                         # production (public key, listed tests), published constants
 npm run correction-check -- --mirror             # the local mirror as admin: unlisted tests too
 npm run correction-check -- --defaults           # the repo's defaults instead of the published constants
-npm run correction-check -- --set AERO_FRACTION=0.62 --set ACCESSORY_COOL_W_PER_F=50
+npm run correction-check -- --set AERO_FRACTION=0.62 --set ACCESSORY_COOL_W_AT_95F=800
 npm run correction-check -- --fit                # plus a fit of the constants, scored on held-out vehicles
 ```
 
-The report lands in `LocalDev/correction-check/` of the main checkout. It
-bundles the site's own modules with esbuild and calls `correctionFactor`
-itself, so it cannot disagree with the charts. Constants resolve when those
-modules load, so `--set` is a fresh run, not a slider. The fit suggests;
-nothing it finds is written anywhere.
+The report lands in `LocalDev/correction-check/` of the main checkout; a second
+run on one day is numbered, never written over the first. It bundles the site's
+own modules with esbuild and calls `correctionFactor` itself, so it cannot
+disagree with the charts. Constants resolve when those modules load, so `--set`
+is a fresh run, not a slider. The fit suggests; nothing it finds is written
+anywhere.
 
 ## `fetchEpaCsi.py` — pull EPA Certificate Summary Information PDFs
 

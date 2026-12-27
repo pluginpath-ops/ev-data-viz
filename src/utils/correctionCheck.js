@@ -16,13 +16,14 @@
  * The test nearer the standard conditions stands as the actual one (the
  * "reference"); the other is corrected to the reference's speed, altitude and
  * temperature, by correctionFactor itself — the function every chart calls —
- * so the check cannot disagree with the charts. The target has no wind, so the
- * reference is corrected to that same target too, and the prediction is
+ * so the check cannot disagree with the charts. The target has no wind and is
+ * dry, so the reference is corrected to that same target too, and the
+ * prediction is
  *
  *     predicted = e_from × k_from / k_ref
  *
- * which leaves the reference's own wind in the comparison rather than
- * dropping it. With no wind on the reference, k_ref is 1.
+ * which leaves the reference's own wind and rain in the comparison rather than
+ * dropping them. On a calm, dry reference k_ref is 1.
  *
  * Three predictions per pair:
  *   none     the other test's figure as measured
@@ -53,7 +54,7 @@ import { primaryEpaMapping } from './epaConfiguration';
 import { KNOB_GROUPS } from '../constants/knobs';
 import {
     STANDARD_CONDITIONS, ASSUMED_TEST_CONDITIONS, AERO_FRACTION, DEFAULT_ACCESSORY_W,
-    ACCESSORY_COMFORT_BAND_F, ACCESSORY_HEAT_W_PER_F, ACCESSORY_COOL_W_PER_F,
+    ACCESSORY_COMFORT_BAND_F, ACCESSORY_HEAT_W_PER_F, ACCESSORY_COOL_W_AT_95F,
 } from '../constants/epa';
 
 /** Corrects for everything the model can, as the composite range does. */
@@ -189,18 +190,6 @@ const miss = (predicted, actual) => (predicted == null ? null : {
     pct: (predicted / actual - 1) * 100,
 });
 
-/** How two tests' conditions differ, for the reader to see why a pair might miss. */
-function differences(from, ref) {
-    const f = from.conditions, r = ref.conditions;
-    return {
-        speedMph: [Number(f.speedMph), Number(r.speedMph)],
-        temperatureF: [Number(f.temperatureF), Number(r.temperatureF)],
-        altitudeFt: [f.altitudeFt, r.altitudeFt].map(a => (present(a) ? Number(a) : null)),
-        windMph: [f.windMph, r.windMph].map(w => (present(w) ? Number(w) : null)),
-        mixed: [f.speedBasis === 'mixed', r.speedBasis === 'mixed'],
-    };
-}
-
 /**
  * Every pair of one vehicle's usable tests, each with its three predictions.
  */
@@ -215,7 +204,7 @@ export function vehiclePairs(tests, epaCurve, params = {}) {
             const [ref, from] = nearer(tests[j]) < nearer(tests[i]) ? [tests[j], tests[i]] : [tests[i], tests[j]];
             const misses = {};
             for (const { key } of CHECK_METHODS) misses[key] = miss(predictPair(from, ref, key, { ...params, roadLoad }), ref.miPerKwh);
-            pairs.push({ from, ref, actual: ref.miPerKwh, differences: differences(from, ref), misses });
+            pairs.push({ from, ref, actual: ref.miPerKwh, misses });
         }
     }
     return pairs;
@@ -294,6 +283,9 @@ export const FIT_MIN_VEHICLES = 3;
 /** Resamples of whole vehicles for a fitted constant's spread. */
 export const FIT_BOOTSTRAP = 100;
 
+const speedsDiffer = (p) => Math.abs(Number(p.from.conditions.speedMph) - Number(p.ref.conditions.speedMph)) >= 5;
+const eitherTemp = (p, test) => [p.from, p.ref].some(t => test(Number(t.conditions.temperatureF)));
+
 const knob = (key) => KNOB_GROUPS.flatMap(g => g.knobs).find(k => k.key === key);
 
 /**
@@ -305,17 +297,17 @@ const knob = (key) => KNOB_GROUPS.flatMap(g => g.knobs).find(k => k.key === key)
  */
 export const FIT_PARAMS = [
     { key: 'AERO_FRACTION', methods: ['generic'], start: () => AERO_FRACTION,
-      support: (p) => Math.abs(p.differences.speedMph[0] - p.differences.speedMph[1]) >= 5,
+      support: speedsDiffer,
       needs: 'a pair 5 mph or more apart' },
     { key: 'DEFAULT_ACCESSORY_W', methods: ['generic', 'epa'], start: () => DEFAULT_ACCESSORY_W,
-      support: (p) => Math.abs(p.differences.speedMph[0] - p.differences.speedMph[1]) >= 5,
+      support: speedsDiffer,
       needs: 'a pair 5 mph or more apart' },
     { key: 'ACCESSORY_HEAT_W_PER_F', methods: ['generic', 'epa'], start: () => ACCESSORY_HEAT_W_PER_F,
-      support: (p, band) => p.differences.temperatureF.some(t => t < band[0]),
-      needs: `a test below the comfort band` },
-    { key: 'ACCESSORY_COOL_W_PER_F', methods: ['generic', 'epa'], start: () => ACCESSORY_COOL_W_PER_F,
-      support: (p, band) => p.differences.temperatureF.some(t => t > band[1]),
-      needs: `a test above the comfort band` },
+      support: (p, band) => eitherTemp(p, t => t < band[0]),
+      needs: 'a test below the comfort band' },
+    { key: 'ACCESSORY_COOL_W_AT_95F', methods: ['generic', 'epa'], start: () => ACCESSORY_COOL_W_AT_95F,
+      support: (p, band) => eitherTemp(p, t => t > band[1]),
+      needs: 'a test above the comfort band' },
 ];
 
 /** A FIT_PARAMS values map as correctionFactor's options. */
@@ -326,7 +318,7 @@ export function paramsAsOptions(values) {
             baseW: values.DEFAULT_ACCESSORY_W,
             comfortBand: ACCESSORY_COMFORT_BAND_F,
             heatWPerF: values.ACCESSORY_HEAT_W_PER_F,
-            coolWPerF: values.ACCESSORY_COOL_W_PER_F,
+            coolWAt95F: values.ACCESSORY_COOL_W_AT_95F,
         },
     };
 }

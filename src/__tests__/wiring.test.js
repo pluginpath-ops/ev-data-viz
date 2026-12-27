@@ -206,6 +206,16 @@ describe('the seams that broke before', () => {
         expect(read('src/index.css'), 'an uncommitted value is shown as such').toMatch(/\.form-input\[aria-invalid="true"\]/);
     });
 
+    it('keeps the correction check\'s options off the site', () => {
+        // correctionFactor takes `roadLoad` and `accessory` for the offline
+        // check (#475) alone: a figure on the site never uses them.
+        const own = ['utils/correctionCheck.js', 'utils/conditionCorrection.js'];
+        const callers = ALL.filter(x => /\bcorrect(ionFactor|ionBreakdown|RunDistance)\b/.test(x.text) && !own.some(f => x.file.endsWith(f)));
+        expect(callers.length).toBeGreaterThan(0);
+        expect(callers.filter(x => /\b(roadLoad|accessory)\s*[:,}]/.test(x.text)).map(x => x.file)).toEqual([]);
+        expect(ALL.filter(x => /from '[^']*\/correctionCheck'/.test(x.text)).map(x => x.file)).toEqual([]);
+    });
+
     it('reads the correction note it writes', () => {
         // It was written to every corrected run and read by nothing, so a
         // corrected bar looked exactly like a measured one.

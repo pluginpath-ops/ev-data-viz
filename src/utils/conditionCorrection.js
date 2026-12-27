@@ -257,7 +257,7 @@ function airSpeedSquared(speedMph, windMph, windDirDeg = null) {
  * @param {Object} [opts.assumed]      what a blank axis is taken as (ASSUMED_TEST_CONDITIONS)
  * @param {Object} [opts.roadLoad]     { a, b, c }: a vehicle's EPA road-load curve, in place of
  *                                     the aero fraction. Only the correction check passes it (#475)
- * @param {Object} [opts.accessory]    { baseW, comfortBand, heatWPerF, coolWPerF }: the accessory
+ * @param {Object} [opts.accessory]    { baseW, comfortBand, heatWPerF, coolWAt95F }: the accessory
  *                                     load's constants, when not the knobs' (the check's fit)
  * @returns {{ factor: number, applied: string[], missing: string[], skipped: Array,
  *             assumed: Array<{ axis: string, value: number }>,

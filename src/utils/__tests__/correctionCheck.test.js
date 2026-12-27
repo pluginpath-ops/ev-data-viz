@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { correctionFactor } from '../conditionCorrection';
+import { readFileSync } from 'fs';
+import { correctionFactor, runConditions } from '../conditionCorrection';
 import {
     CHECK_MODE, checkTests, epaCurveOf, epaAeroShare, vehiclePairs, correctionCheck, fitConstants, FIT_MIN_VEHICLES,
 } from '../correctionCheck';
-import { DEFAULT_ACCESSORY_W, ACCESSORY_COMFORT_BAND_F, ACCESSORY_HEAT_W_PER_F, ACCESSORY_COOL_W_PER_F } from '../../constants/epa';
+import { DEFAULT_ACCESSORY_W, ACCESSORY_COMFORT_BAND_F, ACCESSORY_HEAT_W_PER_F, ACCESSORY_COOL_W_AT_95F, RAIN_LOSS } from '../../constants/epa';
 
 let nextId = 1;
 const test = (over = {}) => ({
@@ -26,7 +27,7 @@ describe('correctionFactor: the options only the check passes', () => {
     it('accessory constants passed as the knobs give the knobs\' answer, and other values move a cold test', () => {
         const cold = { speedMph: 70, temperatureF: 20, altitudeFt: 0, whPerMile: 380 };
         const opts = { mode: CHECK_MODE, target: target(70, 70) };
-        const knobs = { baseW: DEFAULT_ACCESSORY_W, comfortBand: ACCESSORY_COMFORT_BAND_F, heatWPerF: ACCESSORY_HEAT_W_PER_F, coolWPerF: ACCESSORY_COOL_W_PER_F };
+        const knobs = { baseW: DEFAULT_ACCESSORY_W, comfortBand: ACCESSORY_COMFORT_BAND_F, heatWPerF: ACCESSORY_HEAT_W_PER_F, coolWAt95F: ACCESSORY_COOL_W_AT_95F };
         const base = correctionFactor(cold, opts).factor;
         expect(correctionFactor(cold, { ...opts, accessory: knobs }).factor).toBeCloseTo(base, 12);
         expect(correctionFactor(cold, { ...opts, accessory: { ...knobs, heatWPerF: 0 } }).factor).toBeLessThan(base);
@@ -89,6 +90,24 @@ describe('vehiclePairs', () => {
         expect(p.misses.none.pct).toBeCloseTo(0, 12);
         expect(p.misses.generic.pct).toBeGreaterThan(0);
     });
+
+    it('a wet test is corrected to a dry reference, and a wet reference keeps its own rain', () => {
+        const wetPct = (ref, from) => {
+            const [p] = vehiclePairs(tests([test({ id: 41, ...ref }), test({ id: 42, ...from })]), { reason: 'unlinked' });
+            return [p.ref.run.id, p.misses.generic.predicted / p.from.miPerKwh];
+        };
+        const k = 1 / (1 - RAIN_LOSS.light);
+        const [dryRef, up] = wetPct({}, { rain: 'light' });
+        expect(dryRef).toBe(41);
+        expect(up).toBeCloseTo(k, 12);
+        // The wet test is the nearer to standard here, so it is the reference.
+        const [wetRef, down] = wetPct({ rain: 'light' }, { speed_mph: 85 });
+        expect(wetRef).toBe(41);
+        const [, dry] = wetPct({}, { speed_mph: 85 });
+        expect(down).toBeCloseTo(dry / k, 12);
+        // Equally wet: the rain cancels.
+        expect(wetPct({ rain: 'heavy' }, { rain: 'heavy' })[1]).toBeCloseTo(1, 12);
+    });
 });
 
 /**
@@ -130,5 +149,23 @@ describe('fitConstants', () => {
         const aero = fitConstants(correctionCheck(vehicles).vehicles, 'generic', { bootstrap: 0 }).params.find(p => p.key === 'AERO_FRACTION');
         expect(aero.fitted).toBeNull();
         expect(aero.heldBecause).toMatch(/only 2 vehicles/);
+    });
+});
+
+describe('scripts/correctionCheck.js', () => {
+    it('loads every column the correction reads', () => {
+        // A column it leaves out reads as blank: rain was added to the
+        // correction after the script, and wet tests passed for dry.
+        const reads = (which) => {
+            const seen = new Set();
+            const spy = new Proxy({}, { get: (_, key) => { seen.add(key); return undefined; } });
+            runConditions(...(which === 'run' ? [spy, null] : [{}, spy]));
+            return [...seen];
+        };
+        const script = readFileSync('scripts/correctionCheck.js', 'utf8');
+        const runColumns = script.match(/RUN_COLUMNS = \[([^\]]*)\]/)[1];
+        const sessionColumns = script.match(/read\('test_sessions', \[([^\]]*)\]/)[1];
+        expect(reads('run').filter(c => !runColumns.includes(`'${c}'`))).toEqual([]);
+        expect(reads('session').filter(c => !sessionColumns.includes(`'${c}'`))).toEqual([]);
     });
 });

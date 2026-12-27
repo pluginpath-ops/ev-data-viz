@@ -4,7 +4,7 @@
 //   npm run correction-check                      production, listed tests, published constants
 //   npm run correction-check -- --mirror          the local mirror (scripts/localdb.sh), unlisted tests too
 //   npm run correction-check -- --defaults        the repo's default constants, not the published ones
-//   npm run correction-check -- --set AERO_FRACTION=0.62 --set ACCESSORY_COOL_W_PER_F=50
+//   npm run correction-check -- --set AERO_FRACTION=0.62 --set ACCESSORY_COOL_W_AT_95F=800
 //   npm run correction-check -- --fit [--boot 100]
 //   npm run correction-check -- --out <dir>       default: LocalDev/correction-check/ in the main checkout
 //
@@ -41,7 +41,7 @@ const setValues = Object.fromEntries(values('--set').map(s => {
 // ── Data ─────────────────────────────────────────────────────────────────────
 
 const RUN_COLUMNS = ['id', 'vehicle_id', 'name', 'date', 'kind', 'composite', 'speed_mph', 'speed_basis', 'temperature_f',
-    'altitude_ft', 'avg_wind_speed_mph', 'wind_direction_deg', 'energy_kwh', 'distance_miles', 'start_soc', 'end_soc',
+    'altitude_ft', 'avg_wind_speed_mph', 'wind_direction_deg', 'rain', 'rain_share_pct', 'energy_kwh', 'distance_miles', 'start_soc', 'end_soc',
     'is_hidden', 'is_excluded', 'quality_override', 'session_id', 'source'];
 
 function readEnv() {
@@ -91,7 +91,7 @@ async function loadData(read) {
     const inList = (ids) => `in.(${ids.join(',')})`;
     const [vehicles, sessions, mappings, settings] = await Promise.all([
         read('vehicles', ['id', 'name', 'year'], `id=${inList(vehicleIds)}`),
-        sessionIds.length ? read('test_sessions', ['id', 'temperature_f', 'altitude_ft'], `id=${inList(sessionIds)}`) : [],
+        sessionIds.length ? read('test_sessions', ['id', 'temperature_f', 'altitude_ft', 'wind_speed_mph'], `id=${inList(sessionIds)}`) : [],
         read('epa_vehicle_mappings', ['vehicle_id', 'test_vehicle_id', 'is_primary'], `vehicle_id=${inList(vehicleIds)}`),
         read('site_settings', ['key', 'value'], 'key=eq.model_constants'),
     ]);
@@ -119,7 +119,7 @@ async function loadModules(constants) {
         stdin: {
             contents: `export * from './src/utils/correctionCheck.js';
                        export { EPA_DEFAULTS, STANDARD_CONDITIONS, REFERENCE_SPEED_MPH } from './src/constants/epa.js';
-                       export { KNOB_GROUPS } from './src/constants/knobs.js';`,
+                       export { CORRECTION_MODES } from './src/utils/conditionCorrection.js';`,
             resolveDir: repo, loader: 'js',
         },
         bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'error',
@@ -134,6 +134,9 @@ async function loadModules(constants) {
     }
 }
 
+// The owner's own day, not UTC's.
+const today = new Date().toLocaleDateString('en-CA');
+
 // ── The report ───────────────────────────────────────────────────────────────
 
 const fx = (v, d = 1) => (v == null || !Number.isFinite(v) ? '–' : v.toFixed(d));
@@ -145,6 +148,7 @@ const conditionText = (t) => {
     const parts = [`${fx(Number(c.speedMph), 0)} mph${c.speedBasis === 'mixed' ? ' mixed' : ''}`, `${fx(Number(c.temperatureF), 0)}°F`];
     parts.push(t.altitudeAssumed ? 'alt blank' : `${Number(c.altitudeFt).toLocaleString('en-US')} ft`);
     if (Number(c.windMph) > 0) parts.push(`wind ${fx(Number(c.windMph), 0)}${c.windDirDeg != null ? `@${c.windDirDeg}°` : ''}`);
+    if (c.rain && c.rain !== 'none') parts.push(`${c.rain.replace('_', ' ')}${c.rainSharePct != null ? ` ${fx(Number(c.rainSharePct), 0)}%` : ''}`);
     return parts.join(', ');
 };
 const vehicleName = (v) => `${v.name}${v.year ? ` (${v.year})` : ''}`;
@@ -153,13 +157,14 @@ function report({ m, check, fits, source, constants, published }) {
     const L = [];
     const nTests = check.vehicles.reduce((s, v) => s + v.tests.length, 0);
     const independent = check.vehicles.reduce((s, v) => s + v.tests.length - 1, 0);
-    L.push(`# Correction check, ${new Date().toISOString().slice(0, 10)}`, '');
-    L.push(`Source: ${source}. Mode: "Speed, altitude, temp & wind" (\`${m.CHECK_MODE}\`), as the composite range uses.`, '');
+    L.push(`# Correction check, ${today}`, '');
+    L.push(`Source: ${source}. Mode: "${m.CORRECTION_MODES.find(x => x.key === m.CHECK_MODE).label}" (\`${m.CHECK_MODE}\`), as the composite range uses.`, '');
     L.push(`**${check.vehicles.length} vehicles, ${nTests} tests, ${check.pairs.length} test pairs.** Pairs on one vehicle share tests: they hold ${independent} independent comparisons, not ${check.pairs.length}. Every figure below names the count it rests on. This is a check, not a fit: no figure here is a verdict on a constant.`, '');
 
     L.push('## Constants used', '');
     L.push('| Constant | Value | From |', '|---|---|---|');
-    const keys = ['AERO_FRACTION', 'REFERENCE_SPEED_MPH', 'DEFAULT_ACCESSORY_W', 'ACCESSORY_COMFORT_BAND_F', 'ACCESSORY_HEAT_W_PER_F', 'ACCESSORY_COOL_W_PER_F', 'ASSUMED_TEST_ALTITUDE_FT'];
+    const keys = ['AERO_FRACTION', 'REFERENCE_SPEED_MPH', 'DEFAULT_ACCESSORY_W', 'ACCESSORY_COMFORT_BAND_F', 'ACCESSORY_HEAT_W_PER_F', 'ACCESSORY_COOL_W_AT_95F', 'ASSUMED_TEST_ALTITUDE_FT',
+        'RAIN_WET_ROAD_LOSS_PCT', 'RAIN_LIGHT_LOSS_PCT', 'RAIN_HEAVY_LOSS_PCT'];
     for (const k of keys) {
         const from = k in setValues ? '--set' : k in published && !useDefaults ? 'published' : 'default';
         L.push(`| \`${k}\` | ${JSON.stringify(constants[k] ?? m.EPA_DEFAULTS[k])} | ${from} |`);
@@ -224,6 +229,9 @@ function report({ m, check, fits, source, constants, published }) {
 const data = await loadData(useMirror ? mirrorReader() : await productionReader());
 const constants = { ...(useDefaults ? {} : data.published), ...setValues };
 const m = await loadModules(constants);
+// A constant renamed since would otherwise be ignored without a word.
+const unknown = Object.keys(setValues).filter(k => !(k in m.EPA_DEFAULTS));
+if (unknown.length) throw new Error(`--set: no such constant: ${unknown.join(', ')}`);
 
 const byId = (rows) => new Map(rows.map(r => [r.id, r]));
 const sessions = byId(data.sessions);
@@ -242,8 +250,10 @@ const fits = doFit ? ['generic', 'epa'].map(method => m.fitConstants(check.vehic
 
 const source = useMirror ? 'the local mirror, as admin (listed and unlisted tests)' : 'production, read with the public key (listed tests only)';
 fs.mkdirSync(outDir, { recursive: true });
-const stamp = `${new Date().toISOString().slice(0, 10)}${useMirror ? '-mirror' : ''}`;
-const file = path.join(outDir, `correction-check-${stamp}.md`);
+// A second run on one day is numbered, so a trial never replaces the baseline.
+const stem = path.join(outDir, `correction-check-${today}${useMirror ? '-mirror' : ''}`);
+let file = `${stem}.md`;
+for (let n = 2; fs.existsSync(file); n++) file = `${stem}-${n}.md`;
 fs.writeFileSync(file, report({ m, check, fits, source, constants, published: data.published }));
 console.log(`${check.vehicles.length} vehicles, ${check.pairs.length} test pairs, ${check.leftOut.length} tests left out.`);
 console.log(`Report: ${file}`);
