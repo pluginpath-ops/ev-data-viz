@@ -664,6 +664,24 @@ describe('the charge window (#335)', () => {
         expect(r.notes['calc.rangePerChargeMin']).toBe('EPA range');
     });
 
+    it('drops a spec time that needs more average power than the peak kW', () => {
+        // 70 kWh in 10 min is 420 kW average; the car peaks at 250.
+        const r = row(car([], 10));
+        expect(r.values[W]).toBeNull();
+        expect(r.notes[W]).toBe('spec time beats the peak kW');
+        expect(r.values['calc.rangePerChargeMin']).toBeNull();
+        expect(r.values['calc.avgChargeKw']).toBeNull();
+        expect(r.values['calc.timeToAdd']).toBeNull();
+        expect(r.notes['calc.timeToAdd']).toBe('spec time beats the peak kW');
+    });
+
+    it('judges a stated 20→80% time over its own window', () => {
+        const only20 = (min) => row(vehicle({ socWindowKwh: 100, epaRangeMi: 300, runs: [],
+            specs: { charging: { charge_time_20_to_80_pct_min: min, max_dc_kw: 250 } } }));
+        expect(only20(14.5).values[W]).toBeCloseTo(14.5 * 1.11);    // 248 kW stated
+        expect(only20(10).notes[W]).toBe('spec time beats the peak kW'); // 360 kW
+    });
+
     it('answers any window from a test, and none from a spec', () => {
         const wide = { windowFrom: 5, windowTo: 90 };
         const tested = row(car([session(21)]), wide);

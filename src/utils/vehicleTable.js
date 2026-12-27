@@ -388,6 +388,7 @@ export const needsAssumptions = (keys = []) => assumptionsFor(keys).size > 0;
 
 /** The only window a spec answers: its 10→80% charge time. */
 const SPEC_WINDOW = { from: 10, to: 80 };
+const SPEC_BEATS_PEAK = 'spec time beats the peak kW';
 
 const num = (v) => {
     if (v == null || v === '') return null;
@@ -405,7 +406,7 @@ const ratio = (a, b) => (a != null && b != null && b > 0 ? a / b : null);
  * holds the rate is unknown (it falls off past 80%), so the cell is blank and
  * says why rather than extrapolating.
  */
-function timeToAdd([epaRange, , compositeRange, testedRange], { addMi, windowFrom, rangeBasis }, { addSummary, specMin }) {
+function timeToAdd([epaRange, , compositeRange, testedRange], { addMi, windowFrom, rangeBasis }, { addSummary, specMin, specBeatsPeak }) {
     const { range, basis } = pricedRange(rangeBasis, { epaRange, compositeRange, testedRange });
     const said = (r) => ({ ...r, note: r.note ?? `${basis} range` });
     if (range == null || !(range > 0)) return { value: null };
@@ -422,6 +423,7 @@ function timeToAdd([epaRange, , compositeRange, testedRange], { addMi, windowFro
         return said({ value: a + (b - a) * (target - lo) });
     }
     // The spec answers one window, 10→80%: its average rate, up to what that holds.
+    if (specBeatsPeak && windowFrom === SPEC_WINDOW.from) return { value: null, note: SPEC_BEATS_PEAK };
     if (!(specMin > 0) || windowFrom !== SPEC_WINDOW.from) return { value: null };
     const windowMi = range * (SPEC_WINDOW.to - SPEC_WINDOW.from) / 100;
     if (addMi > windowMi) return { value: null, note: `more than a ${SPEC_WINDOW.from}→${SPEC_WINDOW.to}% stop adds` };
@@ -977,10 +979,12 @@ function vehicleRow(vehicle, index, vehicles, calcContext, { performance = null,
         const addTest = addTested.run
             ? chargeTimeTestReference(vehicle, addTested, { from: calcContext.windowFrom, to: add.tested.run ? add.to : calcContext.windowTo }, units)
             : null;
+        const specTime = specChargeTime(vehicle, specs);
         const extra = {
             chargeSummary: charge.summary,
             addSummary: addTested.run?.charge_summary ?? null,
-            specMin: specChargeTime(specs)?.minutes ?? null,
+            specMin: specTime && !specTime.beatsPeak ? specTime.minutes : null,
+            specBeatsPeak: specTime?.beatsPeak ?? false,
             chargerEff: num(vehicle.chargerEfficiency?.value),
         };
         for (const col of CALCULATED_COLUMNS) {
@@ -1046,8 +1050,9 @@ function chargeWindowTime(vehicle, specs, { windowFrom, windowTo, isSpecWindow }
             preconditionedNote(tested.run.preconditioned)];
         return { minutes: tested.minutes, note: parts.filter(Boolean).join(' · ') || 'tested', summary: tested.run.charge_summary, tested };
     }
-    const spec = specChargeTime(specs);
+    const spec = specChargeTime(vehicle, specs);
     if (spec && isSpecWindow) {
+        if (spec.beatsPeak) return { minutes: null, note: SPEC_BEATS_PEAK, summary: null };
         return { minutes: spec.minutes, note: spec.from20 ? 'spec, from 20→80%' : 'spec', summary: null, stated: true };
     }
     const why = tested.limitedOut ? 'tests charger-limited'
@@ -1058,12 +1063,26 @@ function chargeWindowTime(vehicle, specs, { windowFrom, windowTo, isSpecWindow }
 /**
  * The maker's 10→80% time: as stated, else a stated 20→80% read as 10→80% by
  * the fleet's own ratio (CHARGE_10_80_PER_20_80). Null when it gives neither.
+ *
+ * `beatsPeak`: the stated time needs more average power than the car's own peak
+ * DC kW — a headline ("200 mi in 12 min") entered as a charge time. That is
+ * impossible, so no figure is worked from it. The 2% allows for rounding.
  */
-function specChargeTime(specs) {
+function specChargeTime(vehicle, specs) {
     const ten = num(specs?.charging?.charge_time_10_to_80_pct_min);
-    if (ten > 0) return { minutes: ten, from20: false };
     const twenty = num(specs?.charging?.charge_time_20_to_80_pct_min);
-    return twenty > 0 ? { minutes: twenty * CHARGE_10_80_PER_20_80, from20: true } : null;
+    const from20 = !(ten > 0);
+    const stated = from20 ? twenty : ten;
+    if (!(stated > 0)) return null;
+    // Judged over the window the maker stated, before any conversion.
+    const share = (SPEC_WINDOW.to - (from20 ? 20 : SPEC_WINDOW.from)) / 100;
+    const avgKw = vehicle.socWindowKwh > 0 ? vehicle.socWindowKwh * share / (stated / 60) : null;
+    const maxDcKw = num(specs?.charging?.max_dc_kw);
+    return {
+        minutes: from20 ? stated * CHARGE_10_80_PER_20_80 : stated,
+        from20,
+        beatsPeak: maxDcKw > 0 && avgKw > maxDcKw * 1.02,
+    };
 }
 
 const temperatureText = (f, units) => (units === 'metric' ? `${Math.round((f - 32) * 5 / 9)}°C` : `${Math.round(f)}°F`);
