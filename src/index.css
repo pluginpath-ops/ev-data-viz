@@ -1791,11 +1791,15 @@ body {
     border: 1px solid var(--color-border);
     color: var(--color-text-primary);
 }
-/* iOS zooms the page into any field set under 16px and does not zoom back out,
-   which throws a sheet or modal off the screen's edges. */
+/* iOS zooms the page into any field set under 16px and does not zoom back out.
+   Every field, and `!important`, because several components size their own: one
+   that lost to them would bring the zoom back. 16px and not 1rem — it is the
+   browser's line, whatever --ui-scale says. */
 @media (pointer: coarse) {
-    .modal-overlay .form-input,
-    .popover--sheet .form-input { font-size: max(1rem, var(--fs-body)); }
+    input, select, textarea { font-size: max(16px, var(--fs-body)) !important; }
+    /* Boxes cut to three digits at the smaller size: "100" has to fit still. */
+    .soc-input,
+    .reorder-position-input { min-width: calc(3ch + 18px); }
 }
 .form-input:focus {
     outline: 2px solid var(--color-primary);
@@ -4693,9 +4697,11 @@ button.vehicle-media-badge:hover { background-color: rgba(8, 12, 18, 0.9); }
 
 /* ── Chart Views (Charging + Range) ────────────────────────────────────────── */
 
-/* X / Y / Y2 axis dropdown grid */
+/* X / Y / Y2 axis dropdown grid: side by side where a choice can be read whole,
+   stacked on a phone. */
 .axis-selectors {
-    @apply grid grid-cols-3 gap-4 mb-6;
+    @apply grid gap-4 mb-6;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 
 /* Axis picker label + control. Sized to match the Correction dropdown in the
