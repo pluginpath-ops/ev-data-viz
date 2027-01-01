@@ -1137,6 +1137,31 @@ body {
     color: var(--color-text-muted);
 }
 
+/* The type-ahead list under a picker's field (VehicleCombobox). Shorter while a
+ * keyboard is up, so the field and the rows under it both fit in a modal. */
+.combobox {
+    --combobox-list-h: min(13rem, calc(var(--visible-h, 100vh) * 0.35));
+    position: relative;
+    flex: 1 1 0%;
+    min-width: 0;
+}
+/* Brought into view, the field brings its list with it. */
+.combobox > input { scroll-margin-bottom: calc(var(--combobox-list-h) + 8px); }
+.combobox-list {
+    position: absolute;
+    z-index: 50;
+    width: 100%;
+    margin-top: 4px;
+    max-height: var(--combobox-list-h);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background-color: var(--color-surface-input);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-popover);
+    box-shadow: var(--shadow-popover);
+}
+.combobox-empty { @apply px-3 py-2 italic; }
+
 /* A picker's chosen vehicle, closed (VehicleCombobox): a chip to act on, and
  * beside it the detail that tells lookalikes apart. The chip is the same kind
  * of thing as .selected-vehicle-chip — a removable pill for a chosen vehicle —
@@ -1554,8 +1579,15 @@ body {
 
 /* ── Modals ─────────────────────────────────────────────────────────────────── */
 
+/* Fills what a phone's keyboard leaves (utils/visibleArea.js), else the window.
+   `safe`, and its own scroll: a panel taller than that starts at the top and
+   scrolls, where plain centering would push its head out of reach. */
 .modal-overlay {
-    @apply fixed inset-0 flex items-center justify-center z-50;
+    @apply fixed inset-x-0 flex justify-center z-50;
+    top: var(--visible-top, 0px);
+    height: var(--visible-h, 100%);
+    align-items: safe center;
+    overflow-y: auto;
     background-color: rgba(0, 0, 0, 0.5);
 }
 .modal-panel {
@@ -1758,6 +1790,12 @@ body {
     background-color: var(--color-surface-input);
     border: 1px solid var(--color-border);
     color: var(--color-text-primary);
+}
+/* iOS zooms the page into any field set under 16px and does not zoom back out,
+   which throws a sheet or modal off the screen's edges. */
+@media (pointer: coarse) {
+    .modal-overlay .form-input,
+    .popover--sheet .form-input { font-size: max(1rem, var(--fs-body)); }
 }
 .form-input:focus {
     outline: 2px solid var(--color-primary);
@@ -2132,9 +2170,12 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
  * and the checklist it opens. Last so that the Clear the first chip brings
  * appears beside it rather than pushing it along. */
 /* The list scrolls; the search above it does not, so the field you are typing
-   in never scrolls away from the rows it is narrowing. */
+   in never scrolls away from the rows it is narrowing. It gives up height
+   before the panel has to scroll (.popover-list-body), down to a few rows. */
 .vehicle-quick-add-list,
 .saved-selections-list {
+    flex: 0 1 auto;
+    min-height: 6rem;
     max-height: 18rem;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2483,7 +2524,7 @@ button:hover > .disclosure-caret { color: var(--color-text-primary); }
     background-color: var(--color-background);
     border-bottom: 1px solid var(--color-border);
 }
-/* Every heading is centerd the same way, sortable (a button) or not, so none
+/* Every heading is centered the same way, sortable (a button) or not, so none
    sits on a text baseline its neighbors do not share. */
 .vehicle-list-head > [role="columnheader"] {
     display: flex;
@@ -6216,13 +6257,27 @@ button.vehicle-media-badge:hover { background-color: rgba(8, 12, 18, 0.9); }
     @apply px-3 py-2.5;
 }
 
+/* A panel that is mostly one scrolling list: the list takes what height is left
+   and everything else holds still. Without it the panel scrolled around a list
+   that also scrolled, and the last rows sat below the panel's edge. */
+.popover.popover--pinned:has(> .popover-list-body) {
+    display: flex;
+    flex-direction: column;
+}
+.popover.popover--pinned:has(> .popover-list-body) > * { flex: none; }
+.popover.popover--pinned > .popover-list-body {
+    @apply flex flex-col gap-2;
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
 /* ── Sheet ───────────────────────────────────────────────────────────────────
  *
  * Below the breakpoint the chrome already collapses at, every pin is a sheet.
  * There is no hover on touch, so the peek tier has no trigger there — rather
  * than reproduce it as a tap, the tap opens this directly.
  *
- * Full width and bottom-anchored: a centerd panel on a phone leaves margins
+ * Full width and bottom-anchored: a centered panel on a phone leaves margins
  * too thin to read past, and a table wants every pixel of the width. */
 .popover.popover--sheet {
     font-size: var(--fs-note, calc(var(--fs-body) * var(--fs-step)));
@@ -6233,11 +6288,18 @@ button.vehicle-media-badge:hover { background-color: rgba(8, 12, 18, 0.9); }
     bottom: 0;
     width: auto;
     max-width: none;
-    max-height: 80vh;
+    max-height: min(80vh, calc(var(--visible-h, 100vh) - 1rem));
     padding: 0;
     pointer-events: auto;
     border-width: 1px 0 0;
     border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+/* Standing on the keyboard instead of behind it (utils/visibleArea.js). Placed
+   from the top, because `bottom` is measured from under the keyboard. */
+:root[data-keyboard] .popover.popover--sheet {
+    top: calc(var(--visible-top) + var(--visible-h));
+    bottom: auto;
+    transform: translateY(-100%);
 }
 .popover-grabber {
     @apply block mx-auto my-2;
@@ -8507,7 +8569,7 @@ button.vehicle-media-badge:hover { background-color: rgba(8, 12, 18, 0.9); }
     font-weight: 700;
     color: var(--color-text-primary);
 }
-/* Numeric columns are centerd, text stays left. Centring trades away decimal
+/* Numeric columns are centered, text stays left. Centering trades away decimal
    alignment, which is the usual reason to right-align a number column — but
    these are whole-number figures at a fixed precision per column, and the bar
    fill behind them already gives the eye a left-anchored edge to scan. */
@@ -10685,7 +10747,7 @@ button.rate-cell:hover { border-color: var(--color-text-primary); }
 .setup-panel {
     @apply mx-4 flex flex-col;
     max-width: min(94vw, 560px);
-    max-height: 90vh;
+    max-height: calc(var(--visible-h, 100vh) * 0.9);
 }
 .setup-header {
     @apply px-6 py-4;
@@ -10723,7 +10785,7 @@ button.rate-cell:hover { border-color: var(--color-text-primary); }
     @apply flex flex-col gap-1;
 }
 .setup-field .segmented { align-self: flex-start; flex-wrap: wrap; }
-/* The car search's list is absolutely placed under the field (max-h-52, 13rem)
+/* The car search's list is absolutely placed under the field (.combobox-list, 13rem)
    and the modal body scrolls, so the field keeps that much room below it —
    otherwise the list opens under the footer. */
 .setup-car-search {

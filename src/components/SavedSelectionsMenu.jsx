@@ -169,7 +169,7 @@ export default function SavedSelectionsMenu({ store, selection, vehicles, onSele
             )}
         >
             {({ close }) => (
-                <div className="flex flex-col gap-2">
+                <div className="popover-list-body">
                     {editing?.mode === 'new' ? nameField : hasSelection && !current && (
                         <div className="saved-selections-actions">
                             {modifiedFrom && (

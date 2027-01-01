@@ -47,7 +47,7 @@ export default function VehicleCombobox({
     const reopen = () => { setSearch(suggestedSearch ?? ''); setOpen(true); };
 
     return (
-        <div className="relative flex-1 min-w-0">
+        <div className="combobox">
             {open ? (
                 <input
                     autoFocus
@@ -55,7 +55,7 @@ export default function VehicleCombobox({
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                     onFocus={e => e.target.select()}
-                    onBlur={() => setTimeout(() => setOpen(false), 150)}
+                    onBlur={() => setOpen(false)}
                     placeholder={placeholder}
                     className="form-input w-full"
                 />
@@ -92,25 +92,24 @@ export default function VehicleCombobox({
                 </button>
             )}
             {open && (
-                <ul className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto rounded-xs border shadow-lg bg-[var(--color-surface-input)] border-[var(--color-border)]">
-                    <li
-                        className="px-3 py-2 text-sm cursor-pointer text-meta hover:bg-[var(--color-surface-sunken)]"
-                        onMouseDown={() => choose('')}
-                    >
-                        {noneLabel}
+                // A press in the list must not blur the field: that closes the
+                // list before the click lands.
+                <ul className="combobox-list" onMouseDown={e => e.preventDefault()}>
+                    <li className="option-row" onClick={() => choose('')}>
+                        <span className="text-meta">{noneLabel}</span>
                     </li>
                     {filtered.map(o => (
                         <li
                             key={o.id}
                             className={`option-row${String(o.id) === String(value) ? ' is-selected' : ''}`}
-                            onMouseDown={() => choose(String(o.id))}
+                            onClick={() => choose(String(o.id))}
                         >
                             {o.label}
                             {o.detail && <span className="option-row-detail">{o.detail}</span>}
                         </li>
                     ))}
                     {filtered.length === 0 && (
-                        <li className="px-3 py-2 text-sm text-meta italic">No matches</li>
+                        <li className="combobox-empty text-meta">No matches</li>
                     )}
                 </ul>
             )}

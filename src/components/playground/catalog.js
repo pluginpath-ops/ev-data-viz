@@ -60,6 +60,7 @@ export const NOT_CATALOGED = {
     'info-icon':        'Layout wrapper — an inline-flex span holding the glyph. The glyph is cataloged.',
     'popover-foot-gap': 'A flex spacer inside the action row — it has no appearance at '
         + 'all, it is the gap that keeps Auto away from Apply. The row is cataloged.',
+    'popover-list-body': 'Layout wrapper — gives a panel\'s one list the height left over, so the search above it holds still. No appearance.',
     'popover--anchored': 'Position and layer only, no appearance: it carries the `fixed` that lets a panel leave a scrolling sidebar. Its two tiers are cataloged.',
     'cert-chips':        'Layout wrapper — a flex row that holds chips. The chips are cataloged.',
     'tag-filter-bar':    'Layout wrapper for the filter row.',
