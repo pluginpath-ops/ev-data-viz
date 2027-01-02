@@ -46,6 +46,19 @@ describe('placePopover', () => {
         expect(left).toBe(1000 - 276 - MARGIN);
     });
 
+    it('stops at the page container, not the window, on a wide window', () => {
+        // The quick-add: a 544px panel from a button at the container's right end.
+        const wide = { width: 1600, height: 800, containerRight: 1416 };
+        const { left } = placePopover(glyph(1355, 100), { width: 544, height: 400 }, wide);
+        expect(left + 544).toBe(1416);
+    });
+
+    it('goes by the window when the anchor is outside the page container', () => {
+        const wide = { width: 1600, height: 800, containerRight: 1416 };
+        const { left } = placePopover(glyph(1500, 100), { width: 276, height: 120 }, wide);
+        expect(left).toBe(1600 - 276 - MARGIN);
+    });
+
     it('never opens past the left margin', () => {
         // Wider than the viewport allows. `.popover`'s max-width is what
         // actually prevents this; the clamp keeps the arithmetic honest.

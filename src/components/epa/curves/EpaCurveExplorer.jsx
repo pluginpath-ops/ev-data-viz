@@ -130,7 +130,7 @@ function makeReferencePlugin(refX, refLabel, xCaption, yCaption) {
                 });
             }
 
-            // Axis captions, replacing Chart.js's centerd titles: the units
+            // Axis captions, replacing Chart.js's centered titles: the units
             // belong at the ends of the axes they describe, where the eye
             // already is when it reaches the last tick.
             ctx.font = `${fonts.nano}px ${fonts.mono}`;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLightDismiss } from '../../hooks/useLightDismiss';
 import { placePopover } from '../../utils/popoverPlacement';
+import { popoverBounds } from '../../utils/popoverBounds';
 
 /**
  * A button that states what it holds, and opens a panel (#236).
@@ -64,7 +65,7 @@ export default function MenuButton({
         const next = placePopover(
             ref.current.getBoundingClientRect(),
             { width: panel.offsetWidth, height: panel.offsetHeight },
-            { width: document.documentElement.clientWidth, height: window.innerHeight },
+            popoverBounds(),
         );
         setPos(prev => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
     }, [ref]);

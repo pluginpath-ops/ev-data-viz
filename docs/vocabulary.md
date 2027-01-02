@@ -16,6 +16,7 @@ it.
 | Everything that is UI furniture rather than data | **chrome** | "browser chrome", Mozilla | a category, not a component |
 | The pinned block at the top of every page | **header** | HTML `<header>`; Material *top app bar* | `.app-nav`, [App.jsx](../src/App.jsx) |
 | Its measured height, published for CSS | **`--app-header-h`** | — | [useHeaderHeight.js](../src/hooks/useHeaderHeight.js) |
+| What a phone's keyboard leaves of the screen, published for CSS | **the visible area** — `--visible-top`, `--visible-h`, and `data-keyboard` on `<html>`, all absent with no keyboard up. Not "viewport", which is the whole window | `visualViewport` | [visibleArea.js](../src/utils/visibleArea.js) |
 | Row 1 — wordmark, tabs, account | **nav bar** | Bootstrap *navbar* | `.app-nav-bar`, [AppNav.jsx](../src/components/shell/AppNav.jsx) |
 | The section buttons in the nav bar | **tabs** | WAI-ARIA `tablist` | `.btn-tab` |
 | Row 2 — a tab's own sub-tabs | **sub-nav** | common web | `.subtab-strip`, [SubTabStrip.jsx](../src/components/shell/SubTabStrip.jsx) |

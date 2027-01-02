@@ -227,7 +227,7 @@ export function nearestRow(rows, cursorPixelY, reach = Infinity) {
 export const ACTIVE_REACH_PX = 40;
 
 /**
- * The rows to show when there are more than `cap`: a window centerd on the
+ * The rows to show when there are more than `cap`: a window centered on the
  * nearest row, so the one the cursor is on never scrolls out of view. The rest
  * are counted, above and below, not dropped silently.
  */
