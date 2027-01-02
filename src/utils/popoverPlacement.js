@@ -47,9 +47,14 @@ export const MARGIN = 8;
  * an overhang that is usually a few pixels. Sliding it back in place keeps the
  * left edge as close to the anchor as the viewport allows.
  *
+ * What it slides back from is the page container's right edge, not the window's:
+ * on a wide window the container is a centered column, and the quick-add at its
+ * end opened out over the empty margin. An anchor that is itself outside the
+ * container has only the window to go by.
+ *
  * @param {{top:number, bottom:number, left:number}} anchor    viewport rect of the trigger
  * @param {{width:number, height:number}}            panel     measured size of the panel
- * @param {{width:number, height:number}}            viewport
+ * @param {{width:number, height:number, containerRight?:number}} viewport  from `popoverBounds`
  * @param {{gap?:number, margin?:number}}            [opts]
  * @returns {{top:number, left:number, placement:'above'|'below'}}
  */
@@ -64,7 +69,10 @@ export function placePopover(anchor, panel, viewport, { gap = GAP, margin = MARG
     // when the panel is wider than the viewport allows — `.popover`'s own
     // `max-width: calc(100vw - 2rem)` is what stops that, and since we measure
     // the RENDERED panel, the width arriving here is already clamped.
-    const rightmost = viewport.width - panel.width - margin;
+    const windowRight = viewport.width - margin;
+    const { containerRight = windowRight } = viewport;
+    const right = anchor.left < containerRight ? Math.min(containerRight, windowRight) : windowRight;
+    const rightmost = right - panel.width;
 
     // The lowest top that still shows the bottom edge.
     const lowest = viewport.height - panel.height - margin;

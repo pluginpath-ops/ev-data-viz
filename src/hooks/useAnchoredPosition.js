@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { placePopover, MARGIN } from '../utils/popoverPlacement';
+import { popoverBounds } from '../utils/popoverBounds';
 
 /**
  * Fixed-position a floating panel against a trigger it does not live inside.
@@ -69,9 +70,7 @@ export function useAnchoredPosition(openKey, onScrollAway) {
         setPos(placePopover(
             anchor.getBoundingClientRect(),
             { width: panel.offsetWidth, height: panel.offsetHeight },
-            // The page's visible box, not the window: innerWidth counts the
-            // scrollbar, so a wide panel at the right edge slid under it.
-            { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+            popoverBounds(),
         ));
     }, []);
 
